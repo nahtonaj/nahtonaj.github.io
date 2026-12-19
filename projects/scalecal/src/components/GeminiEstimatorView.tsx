@@ -10,8 +10,9 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react';
-import { db, getLocalDateKey, logMealEntry, safeRandomId, saveMealTemplate } from '../data/db';
+import { db, logMealEntry, safeRandomId, saveMealTemplate } from '../data/db';
 import type { AppNotifyFn } from '../App';
+import { eatenAtForDateKey, formatDateKeyShort } from '../domain/dateUtils';
 import {
   buildGeminiPrompt,
   openGeminiPopup,
@@ -31,14 +32,18 @@ import { ConcentricRings, type RingMacros } from './ConcentricRings';
 import { DetailedNutrientsPanel } from './DetailedNutrientsPanel';
 
 interface GeminiEstimatorViewProps {
+  selectedDateKey: string;
+  todayDateKey: string;
   liveScaleWeightG: number | null;
   goals: DailyGoals;
   todayTotals: RingMacros;
   onNotify?: AppNotifyFn;
-  onMealLogged: () => void;
+  onMealLogged: (loggedDateKey?: string) => void;
 }
 
 export function GeminiEstimatorView({
+  selectedDateKey,
+  todayDateKey,
   liveScaleWeightG,
   goals,
   todayTotals,
@@ -61,7 +66,12 @@ export function GeminiEstimatorView({
   const [tareG, setTareG] = useState<number>(0);
   const [components, setComponents] = useState<GeminiComponent[]>([]);
   const [mealType, setMealType] = useState<MealType>(() => getMealTypeForTime());
+  const [targetDateKey, setTargetDateKey] = useState(selectedDateKey);
   const [savedMealFeedback, setSavedMealFeedback] = useState(false);
+
+  useEffect(() => {
+    setTargetDateKey(selectedDateKey);
+  }, [selectedDateKey]);
 
   useEffect(() => {
     if (liveScaleWeightG !== null && liveScaleWeightG > 10 && description === '') {
@@ -156,8 +166,8 @@ export function GeminiEstimatorView({
     const entry: MealEntry = {
       id: safeRandomId(),
       version: 1,
-      dateKey: getLocalDateKey(),
-      eatenAt: Date.now(),
+      dateKey: targetDateKey,
+      eatenAt: eatenAtForDateKey(targetDateKey, todayDateKey),
       mealType,
       title: estimate.title,
       sourceType: 'gemini_paste',
@@ -180,8 +190,10 @@ export function GeminiEstimatorView({
       notes: `${estimate.grossWeightG}g gross − ${tareG}g (${estimate.container.label}) = ${netFoodG}g net food`,
     };
     await logMealEntry(entry);
-    onNotify?.('success', `Added ${entry.title}`, `+${entry.totalKcal} kcal`);
-    onMealLogged();
+    const label = formatDateKeyShort(targetDateKey, todayDateKey);
+    const suffix = targetDateKey !== todayDateKey ? ` for ${label}` : '';
+    onNotify?.('success', `Added ${entry.title}${suffix}`, `+${entry.totalKcal} kcal`);
+    onMealLogged(targetDateKey);
   }
 
   async function handleSaveAsMeal() {
@@ -526,7 +538,7 @@ export function GeminiEstimatorView({
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-2 pt-1">
+              <div className="flex shrink-0 flex-wrap items-center gap-2 pt-1">
                 <select
                   value={mealType}
                   onChange={(e) => setMealType(e.target.value as MealType)}
@@ -537,6 +549,15 @@ export function GeminiEstimatorView({
                   <option value="dinner">Dinner</option>
                   <option value="snack">Snack</option>
                 </select>
+                <input
+                  type="date"
+                  aria-label="AI meal date"
+                  value={targetDateKey}
+                  onChange={(e) => {
+                    if (e.target.value) setTargetDateKey(e.target.value);
+                  }}
+                  className="glass-input rounded-xl px-2 py-2 font-mono text-xs"
+                />
                 <button
                   type="button"
                   onClick={handleSaveAsMeal}

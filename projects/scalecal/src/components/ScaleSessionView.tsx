@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Bookmark,
+  Calendar,
   Camera,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   GitMerge,
   Layers,
@@ -20,14 +23,20 @@ import {
 import {
   db,
   deleteMealEntry,
-  getLocalDateKey,
   logMealEntry,
   markFoodItemUsed,
   mealEntryToSavedMeal,
   safeRandomId,
   saveMealTemplate,
+  shiftDateKey,
   updateMealEntry,
 } from '../data/db';
+import {
+  eatenAtForDateKey,
+  formatDateKeyShort,
+  formatMealsHeading,
+  formatRingCenterTitle,
+} from '../domain/dateUtils';
 import {
   type Esn00NutritionPayload,
   deltaToEsn00Nutrition,
@@ -88,13 +97,16 @@ interface ScaleSessionViewProps {
   goals: DailyGoals;
   todayTotals: RingMacros;
   todayEntries?: MealEntry[];
+  selectedDateKey: string;
+  todayDateKey: string;
+  onSelectDateKey: (dateKey: string) => void;
   liveScaleWeightG?: number | null;
   initialAutoAssignFood?: FoodItem | null;
   bluetoothPill?: React.ReactNode;
   onConsumeInitialAutoAssignFood?: () => void;
   onSendWeightToGemini: (grossGrams: number) => void;
   onNotify?: AppNotifyFn;
-  onMealLogged: () => void;
+  onMealLogged: (loggedDateKey?: string) => void;
 }
 
 type FloatingPickerTarget =
@@ -119,6 +131,9 @@ export function ScaleSessionView({
   goals,
   todayTotals,
   todayEntries = [],
+  selectedDateKey,
+  todayDateKey,
+  onSelectDateKey,
   liveScaleWeightG = null,
   initialAutoAssignFood,
   bluetoothPill,
@@ -179,6 +194,8 @@ export function ScaleSessionView({
   const [manualMealType, setManualMealType] = useState<MealType>(() =>
     getMealTypeForTime(new Date(), getStoredMealTimeWindows()),
   );
+  const [manualDateKey, setManualDateKey] = useState(selectedDateKey);
+  const [showDatePickerPopover, setShowDatePickerPopover] = useState(false);
   const [manualSearchGrams, setManualSearchGrams] = useState('');
   const [manualUnit, setManualUnit] = useState<PortionUnit>('g');
   const [manualTitle, setManualTitle] = useState('');
@@ -362,10 +379,20 @@ export function ScaleSessionView({
     }
     setManualError(null);
     setManualMealType(getMealTypeForTime(new Date(), mealTimeWindows));
+    setManualDateKey(selectedDateKey);
     setManualUnit('g');
     setManualSearchGrams('');
     setShowManualSheet(true);
   }
+
+  useEffect(() => {
+    if (!showDatePickerPopover) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowDatePickerPopover(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showDatePickerPopover]);
 
   // Ensure each driver has a DeltaEngine, sample subscription, and 150ms settle tick timer
   useEffect(() => {
@@ -806,8 +833,8 @@ export function ScaleSessionView({
     const entry: MealEntry = {
       id: safeRandomId(),
       version: 1,
-      dateKey: getLocalDateKey(),
-      eatenAt: Date.now(),
+      dateKey: manualDateKey,
+      eatenAt: eatenAtForDateKey(manualDateKey, todayDateKey),
       mealType: manualMealType,
       title: food.name,
       sourceType: 'manual',
@@ -834,17 +861,19 @@ export function ScaleSessionView({
       ],
     };
     const portionText = formatPortion(chosenAmount, chosenUnit);
+    const targetDayLabel = formatDateKeyShort(manualDateKey, todayDateKey);
+    const daySuffix = manualDateKey !== todayDateKey ? ` for ${targetDayLabel}` : '';
     try {
       await logMealEntry(entry);
       setManualError(null);
       setShowManualSheet(false);
-      setStatusNotice(`Added ${portionText} "${food.name}" (+${entry.totalKcal} kcal).`);
+      setStatusNotice(`Added ${portionText} "${food.name}"${daySuffix} (+${entry.totalKcal} kcal).`);
       onNotify?.(
         'success',
-        `Added ${food.name}`,
+        `Added ${food.name}${daySuffix}`,
         `${portionText} · +${entry.totalKcal} kcal (P${entry.proteinG}g C${entry.carbsG}g F${entry.fatG}g)`,
       );
-      onMealLogged();
+      onMealLogged(manualDateKey);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to save meal entry.';
       console.error('Failed to log manual food:', err);
@@ -858,8 +887,8 @@ export function ScaleSessionView({
     const entry: MealEntry = {
       id: safeRandomId(),
       version: 1,
-      dateKey: getLocalDateKey(),
-      eatenAt: Date.now(),
+      dateKey: manualDateKey,
+      eatenAt: eatenAtForDateKey(manualDateKey, todayDateKey),
       mealType: manualMealType,
       title: recent.title,
       sourceType: 'manual',
@@ -879,17 +908,19 @@ export function ScaleSessionView({
         },
       ],
     };
+    const targetDayLabel = formatDateKeyShort(manualDateKey, todayDateKey);
+    const daySuffix = manualDateKey !== todayDateKey ? ` for ${targetDayLabel}` : '';
     try {
       await logMealEntry(entry);
       setManualError(null);
       setShowManualSheet(false);
-      setStatusNotice(`Added "${recent.title}" (+${recent.totalKcal} kcal).`);
+      setStatusNotice(`Added "${recent.title}"${daySuffix} (+${recent.totalKcal} kcal).`);
       onNotify?.(
         'success',
-        `Added ${recent.title}`,
+        `Added ${recent.title}${daySuffix}`,
         `+${recent.totalKcal} kcal (P${recent.proteinG}g C${recent.carbsG}g F${recent.fatG}g)`,
       );
-      onMealLogged();
+      onMealLogged(manualDateKey);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to save meal entry.';
       console.error('Failed to log recent manual entry:', err);
@@ -910,8 +941,8 @@ export function ScaleSessionView({
     const entry: MealEntry = {
       id: safeRandomId(),
       version: 1,
-      dateKey: getLocalDateKey(),
-      eatenAt: Date.now(),
+      dateKey: manualDateKey,
+      eatenAt: eatenAtForDateKey(manualDateKey, todayDateKey),
       mealType: manualMealType,
       title: manualTitle.trim() || 'Manual Entry',
       sourceType: 'manual',
@@ -931,6 +962,8 @@ export function ScaleSessionView({
         },
       ],
     };
+    const targetDayLabel = formatDateKeyShort(manualDateKey, todayDateKey);
+    const daySuffix = manualDateKey !== todayDateKey ? ` for ${targetDayLabel}` : '';
     try {
       await logMealEntry(entry);
       setManualTitle('');
@@ -940,13 +973,13 @@ export function ScaleSessionView({
       setManualFat('');
       setManualError(null);
       setShowManualSheet(false);
-      setStatusNotice(`Added "${entry.title}" (+${entry.totalKcal} kcal).`);
+      setStatusNotice(`Added "${entry.title}"${daySuffix} (+${entry.totalKcal} kcal).`);
       onNotify?.(
         'success',
-        `Added ${entry.title}`,
+        `Added ${entry.title}${daySuffix}`,
         `+${entry.totalKcal} kcal (P${entry.proteinG}g C${entry.carbsG}g F${entry.fatG}g)`,
       );
-      onMealLogged();
+      onMealLogged(manualDateKey);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to save meal entry.';
       console.error('Failed to submit manual macro entry:', err);
@@ -975,11 +1008,12 @@ export function ScaleSessionView({
   const activeSessionSignature = useMemo(
     () =>
       JSON.stringify({
+        dateKey: selectedDateKey,
         title: mealTitle.trim(),
         mealType,
         items: activeFoodDeltas.map((d) => [d.id, d.consumedGrams, d.foodItemId ?? '', d.kcal]),
       }),
-    [mealTitle, mealType, activeFoodDeltas],
+    [selectedDateKey, mealTitle, mealType, activeFoodDeltas],
   );
   const isSessionSavedAndClean = Boolean(
     savedSessionEntry && lastSavedSignature === activeSessionSignature,
@@ -1288,9 +1322,17 @@ export function ScaleSessionView({
       details: d.details,
     }));
 
+    const targetDayLabel = formatDateKeyShort(selectedDateKey, todayDateKey);
+    const daySuffix = selectedDateKey !== todayDateKey ? ` for ${targetDayLabel}` : '';
+
     if (savedSessionEntry) {
       const updatedEntry: MealEntry = {
         ...savedSessionEntry,
+        dateKey: selectedDateKey,
+        eatenAt:
+          savedSessionEntry.dateKey === selectedDateKey
+            ? savedSessionEntry.eatenAt
+            : eatenAtForDateKey(selectedDateKey, todayDateKey),
         mealType,
         title: mealTitle.trim() || defaultTitle,
         totalKcal: Math.round(sessionTotals.kcal),
@@ -1302,17 +1344,21 @@ export function ScaleSessionView({
       };
       await updateMealEntry(updatedEntry);
       setLastSavedSignature(activeSessionSignature);
-      setStatusNotice(`Updated "${updatedEntry.title}" — weighed rungs kept active.`);
-      onNotify?.('success', `Updated ${updatedEntry.title}`, `+${updatedEntry.totalKcal} kcal`);
-      onMealLogged();
+      setStatusNotice(`Updated "${updatedEntry.title}"${daySuffix} — weighed rungs kept active.`);
+      onNotify?.(
+        'success',
+        `Updated ${updatedEntry.title}${daySuffix}`,
+        `+${updatedEntry.totalKcal} kcal`,
+      );
+      onMealLogged(selectedDateKey);
       return;
     }
 
     const entry: MealEntry = {
       id: safeRandomId(),
       version: 1,
-      dateKey: getLocalDateKey(),
-      eatenAt: Date.now(),
+      dateKey: selectedDateKey,
+      eatenAt: eatenAtForDateKey(selectedDateKey, todayDateKey),
       mealType,
       title: mealTitle.trim() || defaultTitle,
       sourceType: 'scale_session',
@@ -1327,9 +1373,15 @@ export function ScaleSessionView({
     await logMealEntry(entry);
     setLoggedSessionEntryId(entry.id);
     setLastSavedSignature(activeSessionSignature);
-    setStatusNotice(`Logged "${entry.title}" — weighed state kept open (tap Reset when finished).`);
-    onNotify?.('success', `Logged ${entry.title}`, `+${entry.totalKcal} kcal · Weighed state kept`);
-    onMealLogged();
+    setStatusNotice(
+      `Logged "${entry.title}"${daySuffix} — weighed state kept open (tap Reset when finished).`,
+    );
+    onNotify?.(
+      'success',
+      `Logged ${entry.title}${daySuffix}`,
+      `+${entry.totalKcal} kcal · Weighed state kept`,
+    );
+    onMealLogged(selectedDateKey);
   }
 
   async function handleSaveSessionAsMeal() {
@@ -1376,9 +1428,52 @@ export function ScaleSessionView({
       ? { label: '● Connected', tone: 'accent' as const }
       : STATE_LABEL[activeState];
 
+  const isTodaySelected = selectedDateKey === todayDateKey;
+  const selectedDayShort = formatDateKeyShort(selectedDateKey, todayDateKey);
+  const tomorrowKey = shiftDateKey(todayDateKey, 1);
+  const yesterdayKey = shiftDateKey(todayDateKey, -1);
+
+  const renderDaySwitcher = (compact = false) => (
+    <div
+      className={`inline-flex shrink-0 items-center rounded-xl p-0.5 ${compact ? 'text-[11px]' : 'text-xs'}`}
+      style={{ background: 'var(--glass-pill-bg)' }}
+    >
+      <button
+        type="button"
+        aria-label="Previous day"
+        onClick={() => onSelectDateKey(shiftDateKey(selectedDateKey, -1))}
+        className="rounded-lg p-1.5 transition hover:opacity-80"
+        style={{ color: 'var(--glass-muted)' }}
+      >
+        <ChevronLeft className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+      </button>
+      <button
+        type="button"
+        aria-label="Select log date"
+        onClick={() => setShowDatePickerPopover((v) => !v)}
+        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium transition hover:opacity-80"
+        style={{
+          color: isTodaySelected ? 'var(--glass-text)' : 'var(--ring-pro)',
+        }}
+      >
+        <Calendar className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
+        <span className="whitespace-nowrap">{selectedDayShort}</span>
+      </button>
+      <button
+        type="button"
+        aria-label="Next day"
+        onClick={() => onSelectDateKey(shiftDateKey(selectedDateKey, 1))}
+        className="rounded-lg p-1.5 transition hover:opacity-80"
+        style={{ color: 'var(--glass-muted)' }}
+      >
+        <ChevronRight className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+      </button>
+    </div>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden">
-      {/* Unified Top Row: Scale Mode / Tare / Reset (when active) + Single Bluetooth Pill */}
+      {/* Unified Top Row: Scale Mode / Tare / Reset (when active) OR Day Switcher + Single Bluetooth Pill */}
       <div className="flex shrink-0 items-center justify-between gap-1.5 pt-0.5">
         {isScaleActive ? (
           <div className="flex min-w-0 items-center gap-1">
@@ -1436,7 +1531,7 @@ export function ScaleSessionView({
             </button>
           </div>
         ) : (
-          <div />
+          renderDaySwitcher(false)
         )}
         {bluetoothPill && <div className="shrink-0">{bluetoothPill}</div>}
       </div>
@@ -1463,7 +1558,7 @@ export function ScaleSessionView({
                   ? autoAssignFood
                     ? autoAssignFood.name.split(',')[0]
                     : 'Calories'
-                  : 'Today Calories'
+                  : formatRingCenterTitle(selectedDateKey, todayDateKey)
               }
               centerBig={displayDailyKcal.toLocaleString()}
               centerBottom={
@@ -1776,19 +1871,23 @@ export function ScaleSessionView({
         </div>
       )}
 
-      {/* Today's Meals Inline Feed (always visible, including during scale weighing) */}
+      {/* Selected Day's Meals Inline Feed (always visible, including during scale weighing) */}
       <section className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden">
-        <div className="flex shrink-0 items-center justify-between px-1">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-1">
           <span
-            className="text-sm font-semibold uppercase tracking-wider"
+            className="truncate text-sm font-semibold uppercase tracking-wider"
             style={{ color: 'var(--glass-muted)' }}
           >
-            Today&apos;s Meals ({todayEntries.length})
+            {formatMealsHeading(selectedDateKey, todayDateKey, todayEntries.length)}
           </span>
-          {todayEntries.length > 0 && (
-            <span className="font-mono text-xs" style={{ color: 'var(--glass-muted)' }}>
-              {Math.round(todayTotals.kcal)} / {goals.calories} kcal · Swipe to edit
-            </span>
+          {isScaleActive ? (
+            renderDaySwitcher(true)
+          ) : (
+            todayEntries.length > 0 && (
+              <span className="shrink-0 font-mono text-xs" style={{ color: 'var(--glass-muted)' }}>
+                {Math.round(todayTotals.kcal)} / {goals.calories} kcal · Swipe to edit
+              </span>
+            )
           )}
         </div>
 
@@ -1798,9 +1897,11 @@ export function ScaleSessionView({
               className="glass-pane rounded-[14px] p-3.5 text-center text-sm"
               style={{ borderStyle: 'dashed', color: 'var(--glass-muted)' }}
             >
-              {isScaleActive
-                ? 'Place food on your ESN00 or tap Rungs to assign items — logged meals will appear here.'
-                : 'Log food above or tap Bluetooth at top-right to weigh with your ESN00.'}
+              {!isTodaySelected
+                ? `No meals logged for ${selectedDayShort} yet — weigh on your ESN00 or tap Manual Add above.`
+                : isScaleActive
+                  ? 'Place food on your ESN00 or tap Rungs to assign items — logged meals will appear here.'
+                  : 'Log food above or tap Bluetooth at top-right to weigh with your ESN00.'}
             </div>
           ) : (
             [...todayEntries]
@@ -2305,6 +2406,41 @@ export function ScaleSessionView({
                 </span>
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                <div className="flex items-center gap-1">
+                  <span style={{ color: 'var(--glass-muted)' }}>For:</span>
+                  {(
+                    [
+                      [todayDateKey, 'Today'],
+                      [tomorrowKey, 'Tomorrow'],
+                    ] as const
+                  ).map(([dk, label]) => (
+                    <button
+                      key={dk}
+                      type="button"
+                      onClick={() => onSelectDateKey(dk)}
+                      className="rounded-lg px-2.5 py-1 font-medium transition"
+                      style={
+                        selectedDateKey === dk
+                          ? { background: 'var(--glass-cta-bg)', color: 'var(--glass-cta-text)' }
+                          : { background: 'var(--glass-pill-bg)', color: 'var(--glass-muted)' }
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="date"
+                  aria-label="Scale meal date"
+                  value={selectedDateKey}
+                  onChange={(e) => {
+                    if (e.target.value) onSelectDateKey(e.target.value);
+                  }}
+                  className="glass-input rounded-lg px-2 py-1 font-mono text-[11px]"
+                />
+              </div>
+
               <div className="flex gap-1.5">
                 <input
                   type="text"
@@ -2516,6 +2652,41 @@ export function ScaleSessionView({
                 <option value="dinner">Dinner</option>
                 <option value="snack">Snack</option>
               </select>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 text-[11px]">
+              <div className="flex items-center gap-1">
+                <span style={{ color: 'var(--glass-muted)' }}>For:</span>
+                {(
+                  [
+                    [todayDateKey, 'Today'],
+                    [tomorrowKey, 'Tomorrow'],
+                  ] as const
+                ).map(([dk, label]) => (
+                  <button
+                    key={dk}
+                    type="button"
+                    onClick={() => setManualDateKey(dk)}
+                    className="rounded-lg px-2.5 py-1 font-medium transition"
+                    style={
+                      manualDateKey === dk
+                        ? { background: 'var(--glass-cta-bg)', color: 'var(--glass-cta-text)' }
+                        : { background: 'var(--glass-pill-bg)', color: 'var(--glass-muted)' }
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="date"
+                aria-label="Manual meal date"
+                value={manualDateKey}
+                onChange={(e) => {
+                  if (e.target.value) setManualDateKey(e.target.value);
+                }}
+                className="glass-input rounded-lg px-2 py-1 font-mono text-[11px]"
+              />
             </div>
 
             {manualError && (
@@ -2859,10 +3030,73 @@ export function ScaleSessionView({
         );
       })()}
 
+      {showDatePickerPopover && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-3 pt-14 backdrop-blur-xs"
+          onClick={() => setShowDatePickerPopover(false)}
+        >
+          <div
+            className="glass-pane w-full max-w-xs space-y-2.5 rounded-[18px] p-3.5"
+            style={{ background: 'var(--glass-modal-bg)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold">Log Date</span>
+              <button
+                type="button"
+                aria-label="Close date picker"
+                onClick={() => setShowDatePickerPopover(false)}
+                className="glass-btn rounded-lg p-1"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-xs">
+              {(
+                [
+                  [yesterdayKey, 'Yesterday'],
+                  [todayDateKey, 'Today'],
+                  [tomorrowKey, 'Tomorrow'],
+                ] as const
+              ).map(([dk, label]) => (
+                <button
+                  key={dk}
+                  type="button"
+                  onClick={() => {
+                    onSelectDateKey(dk);
+                    setShowDatePickerPopover(false);
+                  }}
+                  className="rounded-xl px-2 py-2 font-medium transition"
+                  style={
+                    selectedDateKey === dk
+                      ? { background: 'var(--glass-cta-bg)', color: 'var(--glass-cta-text)' }
+                      : { background: 'var(--glass-pill-bg)', color: 'var(--glass-text)' }
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="date"
+              aria-label="Choose date"
+              value={selectedDateKey}
+              onChange={(e) => {
+                if (e.target.value) {
+                  onSelectDateKey(e.target.value);
+                  setShowDatePickerPopover(false);
+                }
+              }}
+              className="glass-input w-full rounded-xl px-3 py-2 font-mono text-xs"
+            />
+          </div>
+        </div>
+      )}
+
       {splittingMeal && (
         <SplitSavedMealModal
           meal={splittingMeal}
-          defaultDateKey={getLocalDateKey()}
+          defaultDateKey={selectedDateKey}
           liveScaleWeightG={liveScaleWeightG}
           onWeighOnScale={(food) => {
             setAutoAssignFood(food);
@@ -2872,8 +3106,11 @@ export function ScaleSessionView({
             );
           }}
           onLogged={(entry) => {
-            setStatusNotice(`Logged "${entry.title}" (+${entry.totalKcal} kcal).`);
-            onNotify?.('success', `Added ${entry.title}`, `+${entry.totalKcal} kcal`);
+            const label = formatDateKeyShort(entry.dateKey, todayDateKey);
+            const suffix = entry.dateKey !== todayDateKey ? ` for ${label}` : '';
+            setStatusNotice(`Logged "${entry.title}"${suffix} (+${entry.totalKcal} kcal).`);
+            onNotify?.('success', `Added ${entry.title}${suffix}`, `+${entry.totalKcal} kcal`);
+            onMealLogged(entry.dateKey);
           }}
           onClose={() => setSplittingMeal(null)}
         />

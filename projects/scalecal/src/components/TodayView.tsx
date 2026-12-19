@@ -290,9 +290,8 @@ export function TodayView({
             </button>
             <button
               type="button"
-              disabled={dateKey >= todayKey}
               onClick={() => setDateKey((d) => shiftDateKey(d, 1))}
-              className="glass-btn rounded-lg p-1 disabled:opacity-35"
+              className="glass-btn rounded-lg p-1"
               title="Next day"
             >
               <ChevronRight className="h-3.5 w-3.5" />

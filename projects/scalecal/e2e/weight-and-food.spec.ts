@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { installVirtualEsn00 } from './helpers/mockEsn00Ble';
 
 test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
   test('renders single Bluetooth pill and zero outer page scroll', async ({ page }) => {
@@ -447,5 +448,77 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await openBarcodeTabAndLookup('077766655544');
     await expect(page.getByText('#077766655544')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Select 118g (105 kcal)' })).toBeVisible();
+  });
+
+  test('weighs out and logs manual + scale meals for Tomorrow without affecting Today', async ({
+    page,
+  }) => {
+    const scale = await installVirtualEsn00(page);
+    await page.goto('/');
+
+    // 1) Switch to Tomorrow via main header day switcher (zero outer page scroll)
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(page.getByText('Tomorrow Calories')).toBeVisible();
+    await expect(page.getByText("Tomorrow's Meals (0)")).toBeVisible();
+
+    const overflow = await page.evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+    }));
+    expect(overflow.scrollHeight).toBeLessThanOrEqual(overflow.innerHeight + 1);
+
+    // 2) Manual Add Banana for Tomorrow -> stays on Tomorrow even after window focus event
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Banana');
+    await page.getByRole('button', { name: /Banana/i }).first().click();
+
+    await expect(page.getByRole('status')).toContainText('for Tomorrow');
+    await expect(page.getByText("Tomorrow's Meals (1)")).toBeVisible();
+
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.getByText("Tomorrow's Meals (1)")).toBeVisible();
+
+    // 3) Switch back to Today -> clean and separate from Tomorrow
+    await page.getByRole('button', { name: 'Previous day' }).click();
+    await expect(page.getByText("Today's Meals (0)")).toBeVisible();
+
+    // 4) Override Manual Add target date to Tomorrow while viewing Today -> switches to Tomorrow's Meals (2)
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await page.getByRole('button', { name: 'Tomorrow', exact: true }).click();
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Chicken Breast');
+    await page.getByRole('button', { name: /Chicken Breast, grilled\/cooked/i }).first().click();
+
+    await expect(page.getByRole('status')).toContainText('for Tomorrow');
+    await expect(page.getByText("Tomorrow's Meals (2)")).toBeVisible();
+
+    // 5) Connect virtual ESN00 scale while on Tomorrow, weigh +150g rice, log directly to Tomorrow's Meals (3)
+    await page.getByRole('button', { name: 'Bluetooth' }).click();
+    await expect(page.getByText("Tomorrow's Meals (2)")).toBeVisible();
+    await scale.emitPlateau(150, 12, 110);
+    await page.getByRole('button', { name: '+ Lock +150g' }).click();
+    await page.getByRole('button', { name: /Rungs \(1\)/ }).click();
+    await page.locator('[data-testid^="rung-row-"]').first().click();
+    await page.getByRole('button', { name: 'Assign Food' }).first().click();
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Jasmine');
+    await page.getByRole('button', { name: /White Jasmine Rice, cooked/i }).first().click();
+
+    const expectedTomorrowKey = await page.evaluate(() => {
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    });
+    await expect(page.getByLabel('Scale meal date')).toHaveValue(expectedTomorrowKey);
+
+    await page.getByRole('button', { name: 'Log (1)' }).last().click();
+    await expect(page.getByRole('status')).toContainText('for Tomorrow');
+    await page.getByRole('button', { name: 'Close Scale Rungs (1)' }).click();
+    await expect(page.getByText("Tomorrow's Meals (3)")).toBeVisible();
+
+    // Switch back to Today -> Today's Meals (0) remains completely untouched
+    await page.getByRole('button', { name: 'Previous day' }).click();
+    await expect(page.getByText("Today's Meals (0)")).toBeVisible();
   });
 });

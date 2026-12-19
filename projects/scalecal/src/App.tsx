@@ -71,7 +71,9 @@ export function App() {
   );
   const [liveScaleWeightG, setLiveScaleWeightG] = useState<number | null>(null);
   const [pendingScaleFood, setPendingScaleFood] = useState<FoodItem | null>(null);
-  const [dateKey, setDateKey] = useState(() => getLocalDateKey());
+  const [todayDateKey, setTodayDateKey] = useState(() => getLocalDateKey());
+  const [dateKey, setDateKey] = useState(() => todayDateKey);
+  const lastTodayKeyRef = useRef(todayDateKey);
   const dbSyncRev = useDbSyncRevision();
   const [toast, setToast] = useState<AppToastState | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -102,8 +104,13 @@ export function App() {
 
   useEffect(() => {
     const syncDateKey = () => {
-      const latest = getLocalDateKey();
-      setDateKey((curr) => (curr === latest ? curr : latest));
+      const latestToday = getLocalDateKey();
+      const prevToday = lastTodayKeyRef.current;
+      if (latestToday !== prevToday) {
+        lastTodayKeyRef.current = latestToday;
+        setTodayDateKey(latestToday);
+        setDateKey((curr) => (curr === prevToday ? latestToday : curr));
+      }
     };
     const onVisible = () => {
       if (document.visibilityState === 'visible') syncDateKey();
@@ -565,6 +572,9 @@ export function App() {
               goals={goals}
               todayTotals={todayTotals}
               todayEntries={todayEntries}
+              selectedDateKey={dateKey}
+              todayDateKey={todayDateKey}
+              onSelectDateKey={setDateKey}
               liveScaleWeightG={liveScaleWeightG}
               initialAutoAssignFood={pendingScaleFood}
               bluetoothPill={bluetoothPill}
@@ -574,14 +584,16 @@ export function App() {
                 setTab('gemini');
               }}
               onNotify={showToast}
-              onMealLogged={() => {
-                setDateKey(getLocalDateKey());
+              onMealLogged={(loggedDateKey) => {
+                if (loggedDateKey) setDateKey(loggedDateKey);
                 setTab('scale');
               }}
             />
           </div>
           {tab === 'data' && (
             <DataView
+              selectedDateKey={dateKey}
+              todayDateKey={todayDateKey}
               liveScaleWeightG={liveScaleWeightG}
               onWeighOnScale={handleWeighFoodOnScale}
               onNotify={showToast}
@@ -589,12 +601,14 @@ export function App() {
           )}
           {tab === 'gemini' && (
             <GeminiEstimatorView
+              selectedDateKey={dateKey}
+              todayDateKey={todayDateKey}
               liveScaleWeightG={liveScaleWeightG}
               goals={goals}
               todayTotals={todayTotals}
               onNotify={showToast}
-              onMealLogged={() => {
-                setDateKey(getLocalDateKey());
+              onMealLogged={(loggedDateKey) => {
+                if (loggedDateKey) setDateKey(loggedDateKey);
                 setTab('scale');
               }}
             />

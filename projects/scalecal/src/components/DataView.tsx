@@ -38,6 +38,7 @@ import {
   aggregateNutritionPeriod,
 } from '../domain/analytics';
 import { normalizeBarcode } from '../domain/barcode';
+import { eatenAtForDateKey, formatDateKeyShort } from '../domain/dateUtils';
 import {
   type SearchSourceFilter,
   dedupeAndRankFoods,
@@ -63,12 +64,23 @@ import { SwipeSheet } from './SwipeSheet';
 type DataSubTab = 'trends' | 'meals' | 'foods' | 'import';
 
 interface DataViewProps {
+  selectedDateKey?: string;
+  todayDateKey?: string;
   liveScaleWeightG?: number | null;
   onWeighOnScale?: (food: FoodItem) => void;
   onNotify?: AppNotifyFn;
 }
 
-export function DataView({ liveScaleWeightG, onWeighOnScale, onNotify }: DataViewProps = {}) {
+export function DataView({
+  selectedDateKey,
+  todayDateKey,
+  liveScaleWeightG,
+  onWeighOnScale,
+  onNotify,
+}: DataViewProps = {}) {
+  const effectiveTodayKey = todayDateKey ?? getLocalDateKey();
+  const effectiveTargetDateKey = selectedDateKey ?? effectiveTodayKey;
+  const targetDateLabel = formatDateKeyShort(effectiveTargetDateKey, effectiveTodayKey);
   const dbSyncRev = useDbSyncRevision();
   const goals = useLiveQuery(() => db.dailyGoals.get('default'), [dbSyncRev]) ?? DEFAULT_GOALS;
   const allEntries =
@@ -247,8 +259,8 @@ export function DataView({ liveScaleWeightG, onWeighOnScale, onNotify }: DataVie
     const entry: MealEntry = {
       id: safeRandomId(),
       version: 1,
-      dateKey: getLocalDateKey(),
-      eatenAt: Date.now(),
+      dateKey: effectiveTargetDateKey,
+      eatenAt: eatenAtForDateKey(effectiveTargetDateKey, effectiveTodayKey),
       mealType: 'snack',
       title: food.name,
       sourceType: 'manual',
@@ -277,14 +289,16 @@ export function DataView({ liveScaleWeightG, onWeighOnScale, onNotify }: DataVie
     await logMealEntry(entry);
     void markFoodItemUsed(food, grams, chosenUnit, chosenAmount).catch(() => {});
     const portionLabel = formatPortion(chosenAmount, chosenUnit);
+    const daySuffix =
+      effectiveTargetDateKey !== effectiveTodayKey ? ` for ${targetDateLabel}` : '';
     if (onNotify) {
       onNotify(
         'success',
-        `Added ${food.name}`,
+        `Added ${food.name}${daySuffix}`,
         `${portionLabel} · +${entry.totalKcal} kcal (P${entry.proteinG}g C${entry.carbsG}g F${entry.fatG}g)`,
       );
     } else {
-      showToast(`Logged ${portionLabel} "${food.name}" (+${entry.totalKcal} kcal).`);
+      showToast(`Logged ${portionLabel} "${food.name}"${daySuffix} (+${entry.totalKcal} kcal).`);
     }
   }
 
@@ -1526,7 +1540,7 @@ export function DataView({ liveScaleWeightG, onWeighOnScale, onNotify }: DataVie
       {splittingMeal && (
         <SplitSavedMealModal
           meal={splittingMeal}
-          defaultDateKey={getLocalDateKey()}
+          defaultDateKey={effectiveTargetDateKey}
           liveScaleWeightG={liveScaleWeightG}
           onWeighOnScale={onWeighOnScale}
           onLogged={(entry) =>
@@ -1540,6 +1554,7 @@ export function DataView({ liveScaleWeightG, onWeighOnScale, onNotify }: DataVie
         <FoodPreviewModal
           food={previewFood}
           isLocalInDb={localFoodIds.has(previewFood.id)}
+          targetDateLabel={targetDateLabel}
           onSaveToDb={async (food) => {
             await cacheFoodItem(food);
             showToast(`Saved "${food.name}" to your Food DB.`);

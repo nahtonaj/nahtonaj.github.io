@@ -25,6 +25,7 @@ import { DetailedNutrientsPanel } from './DetailedNutrientsPanel';
 interface FoodPreviewModalProps {
   food: FoodItem;
   isLocalInDb: boolean;
+  targetDateLabel?: string;
   onSaveToDb?: (food: FoodItem) => Promise<void> | void;
   onEdit?: (food: FoodItem) => void;
   onDelete?: (food: FoodItem) => Promise<void> | void;
@@ -55,6 +56,7 @@ function sourceBadgeLabel(source: FoodItem['source']): string {
 export function FoodPreviewModal({
   food,
   isLocalInDb,
+  targetDateLabel = 'Today',
   onSaveToDb,
   onEdit,
   onDelete,
@@ -376,7 +378,7 @@ export function FoodPreviewModal({
               className="glass-cta ml-auto flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold"
             >
               <Plus className="h-4 w-4" />
-              Log {formatPortion(displayAmount, unit)}
+              Log to {targetDateLabel}
             </button>
           )}
         </div>
