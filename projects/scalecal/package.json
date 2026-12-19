@@ -1,0 +1,37 @@
+{
+  "name": "scalecal",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:quint": "npx quint typecheck specs/deltaEngine.qnt && npx quint typecheck specs/bleReconnect.qnt && npx quint typecheck specs/manualLogging.qnt && npx quint test specs/deltaEngine.qnt && npx quint test specs/bleReconnect.qnt && npx quint test specs/manualLogging.qnt && npx quint run --invariant=allInvariants --max-steps=25 --max-samples=2000 specs/deltaEngine.qnt && npx quint run --invariant=allInvariants --max-steps=25 --max-samples=2000 specs/bleReconnect.qnt && npx quint run --invariant=allInvariants --max-steps=25 --max-samples=2000 specs/manualLogging.qnt",
+    "test:e2e": "node e2e/run-e2e.mjs",
+    "test:all": "npm test && npm run test:quint && npm run test:e2e"
+  },
+  "dependencies": {
+    "dexie": "^4.0.11",
+    "dexie-react-hooks": "^4.2.0",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@informalsystems/quint": "^0.35.0",
+    "@playwright/test": "^1.66.0",
+    "@tailwindcss/vite": "^4.0.14",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@types/web-bluetooth": "^0.0.21",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.14",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.2",
+    "vite-plugin-pwa": "^0.21.1",
+    "vitest": "^3.0.9"
+  }
+}

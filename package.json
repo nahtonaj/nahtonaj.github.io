@@ -10,7 +10,8 @@
   ],
   "scripts": {
     "dev": "vite",
-    "build": "vite build && npm run build --workspace=bill-splitter && npm run build --workspace=gymspot",
+    "build:scalecal": "npm --prefix projects/scalecal run build",
+    "build": "vite build && npm run build --workspace=bill-splitter && npm run build --workspace=gymspot && npm run build:scalecal",
     "preview": "vite preview"
   },
   "dependencies": {

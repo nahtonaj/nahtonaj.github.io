@@ -1,0 +1,451 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
+  test('renders single Bluetooth pill and zero outer page scroll', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Weight + Food' })).toBeVisible();
+
+    const btPills = page.getByRole('button', { name: 'Bluetooth' });
+    await expect(btPills).toHaveCount(1);
+
+    const overflow = await page.evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+    }));
+    expect(overflow.scrollHeight).toBeLessThanOrEqual(overflow.innerHeight + 1);
+  });
+
+  test('allows empty string, strips leading zeros (073 -> 73), and logs tapped food to Today Meals', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+
+    await expect(page.getByText('Manual Add')).toBeVisible();
+    const weightInput = page.getByLabel('Portion amount');
+    await expect(weightInput).toHaveValue('');
+
+    // Typing "073" strips unintended leading zero -> "73", and clearing stays ""
+    await weightInput.type('073');
+    await expect(weightInput).toHaveValue('73');
+    await weightInput.fill('');
+    await expect(weightInput).toHaveValue('');
+    await weightInput.type('073');
+    await expect(weightInput).toHaveValue('73');
+
+    // Chicken Breast (165 kcal/100g) * 0.73 = 120 kcal
+    const chickenRow = page.getByRole('button', { name: /Chicken Breast, grilled\/cooked/i }).first();
+    await expect(chickenRow).toBeVisible();
+    await chickenRow.click();
+
+    // Sheet closes cleanly, floating toast appears, and logged entry shows in Today's Meals
+    await expect(page.getByText('Manual Add')).toBeHidden();
+    await expect(page.getByRole('status')).toContainText('Added Chicken Breast, grilled/cooked');
+    await expect(page.getByRole('status')).toContainText('73g · +120 kcal');
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+    await expect(page.getByText('Chicken Breast, grilled/cooked', { exact: true })).toBeVisible();
+    await expect(page.getByText(/120 kcal · P23/).first()).toBeVisible();
+  });
+
+  test('offline mode selects and logs food immediately with toast confirmation', async ({
+    page,
+    context,
+  }) => {
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Weight + Food' })).toBeVisible();
+
+    await context.setOffline(true);
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await expect(page.getByText('Manual Add')).toBeVisible();
+
+    await page.locator('input[placeholder*="Search all DBs"]').fill('chicken');
+    await expect(page.getByText(/Offline — showing local/)).toBeVisible();
+
+    await page.getByRole('button', { name: /Chicken Breast, grilled\/cooked/i }).first().click();
+    await expect(page.getByText('Manual Add')).toBeHidden();
+    await expect(page.getByRole('status')).toContainText('Added Chicken Breast, grilled/cooked');
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+    await expect(page.getByText('Chicken Breast, grilled/cooked', { exact: true })).toBeVisible();
+    await context.setOffline(false);
+  });
+
+  test('syncs logged meals across open sibling tab / PWA window without reload', async ({
+    page,
+    context,
+  }) => {
+    await page.goto('/');
+    await expect(page.getByText("Today's Meals (0)")).toBeVisible();
+
+    const pwaWindow = await context.newPage();
+    await pwaWindow.goto('/');
+    await expect(pwaWindow.getByText("Today's Meals (0)")).toBeVisible();
+
+    // Log a food in page; pwaWindow should update live via BroadcastChannel + storage sync
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await page.getByRole('button', { name: /Chicken Breast, grilled\/cooked/i }).first().click();
+
+    await expect(pwaWindow.getByText("Today's Meals (1)")).toBeVisible();
+    await expect(
+      pwaWindow.getByText('Chicken Breast, grilled/cooked', { exact: true }),
+    ).toBeVisible();
+  });
+
+  test('handles liquid ml, fl oz, and Recently Used 414ml protein shake with 26g protein (never 99g)', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    // Add a 414ml (26g protein) shake via Data -> Foods -> + Food entering package per-serving values directly
+    await page.getByRole('button', { name: 'Data' }).click();
+    await page.getByRole('button', { name: /Foods \(/ }).click();
+    await page.getByRole('button', { name: 'Food', exact: true }).click();
+
+    await page.locator('input[placeholder="Food name"]').fill('Core Power 26 Shake');
+    await page.getByRole('button', { name: 'Unit milliliters' }).click();
+    await page.locator('input[placeholder="Serving size (ml)"]').fill('414');
+    await page.locator('input[placeholder="0"]').nth(0).fill('170');
+    await page.locator('input[placeholder="0"]').nth(1).fill('26');
+    await page.locator('input[placeholder="0"]').nth(2).fill('6');
+    await page.locator('input[placeholder="0"]').nth(3).fill('4.5');
+    await expect(page.getByText(/Normalized: 41\.1 kcal\/100ml/)).toBeVisible();
+    await page.getByRole('button', { name: 'Save Food' }).click();
+
+    // Data -> Foods list summarizes by the item's serving size (414ml), not per 100ml
+    await page.locator('input[placeholder*="Search Local"]').fill('Core Power 26 Shake');
+    await expect(page.getByText(/170 kcal\/414ml · P26 C6 F4\.5/)).toBeVisible();
+
+    // Switch to Scale tab -> Weight + Food in Auto mode: tapping the shake logs 414ml automatically
+    await page.getByRole('button', { name: 'Scale' }).click();
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    const amountInput = page.getByLabel('Portion amount');
+    await expect(amountInput).toHaveValue('');
+
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Core Power 26 Shake');
+    await page.getByRole('button', { name: /Core Power 26 Shake/i }).first().click();
+
+    await expect(page.getByRole('status')).toContainText('Added Core Power 26 Shake');
+    await expect(page.getByRole('status')).toContainText('414ml · +170 kcal (P26g');
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+    await expect(page.getByText(/170 kcal · P26g C6g F5g · 414ml/)).toBeVisible();
+
+    // Re-open Weight + Food, override with explicit 100g -> Recently Used offers "Use 414ml" quick button (26g protein)
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await amountInput.fill('100');
+
+    const use414Btn = page.getByRole('button', { name: 'Use 414ml' });
+    await expect(use414Btn).toBeVisible();
+    await use414Btn.click();
+    await expect(page.getByText("Today's Meals (2)")).toBeVisible();
+    await expect(page.getByRole('status')).toContainText('414ml · +170 kcal (P26g');
+
+    // Verify 14 fl oz unit conversion (~414ml) also scales to 26g protein
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    const unitSelect = page.locator('select[aria-label="Unit"]');
+    await unitSelect.selectOption('fl_oz');
+    await page.getByRole('button', { name: '14 fl oz', exact: true }).click();
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Core Power 26 Shake');
+    await page.getByRole('button', { name: /Core Power 26 Shake/i }).first().click();
+    await expect(page.getByText("Today's Meals (3)")).toBeVisible();
+    await expect(page.getByRole('status')).toContainText('14 fl oz · +170 kcal (P26g');
+  });
+
+  test('MealEditorModal ingredient grams allow empty string and rescale without zeroing macros', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+
+    const weightInput = page.getByLabel('Portion amount');
+    await weightInput.type('100');
+    await page.getByRole('button', { name: /Chicken Breast, grilled\/cooked/i }).first().click();
+
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+    // Resting meal row has no inline Edit/Delete buttons; tap expands ingredients & actions
+    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    const mealRow = page.locator('[data-testid^="meal-row-"]').first();
+    await mealRow.click();
+    await expect(page.getByRole('button', { name: 'Save Meal', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+    // Collapse back, then horizontally swipe row to open Edit Logged Meal modal
+    await mealRow.click();
+    await expect(page.getByRole('button', { name: 'Save Meal', exact: true })).toHaveCount(0);
+
+    const box = await mealRow.boundingBox();
+    if (!box) throw new Error('Expected meal row bounding box');
+    await page.mouse.move(box.x + box.width - 24, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 20, box.y + box.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await expect(page.getByText('Edit Logged Meal')).toBeVisible();
+
+    const ingredientGrams = page.locator('input[placeholder="0"]').last();
+    await expect(ingredientGrams).toHaveValue('100');
+
+    await ingredientGrams.fill('');
+    await expect(ingredientGrams).toHaveValue('');
+
+    await ingredientGrams.type('0150');
+    await expect(ingredientGrams).toHaveValue('150');
+
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.getByText('Edit Logged Meal')).toBeHidden();
+    // 150g of Chicken Breast = 248 kcal
+    await expect(page.getByText(/248 kcal · P47.*150g/)).toBeVisible();
+  });
+
+  test('Manual Macros allows empty inputs, logs meal, and persists across reload', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Manual Macros' }).click();
+
+    await page.locator('input[placeholder*="Protein Shake"]').fill('Post-Workout Bowl');
+    const kcalInput = page.locator('input[placeholder="kcal"]');
+    await kcalInput.fill('');
+    await expect(kcalInput).toHaveValue('');
+    await kcalInput.type('0450');
+    await expect(kcalInput).toHaveValue('450');
+
+    await page.getByRole('button', { name: 'Save Entry' }).click();
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+    await expect(page.getByText('Post-Workout Bowl', { exact: true })).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+    await expect(page.getByText('Post-Workout Bowl', { exact: true })).toBeVisible();
+  });
+
+  test('Weight + AI uses the imported actual serving size (150g and 414ml) instead of defaulting to 100g', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Weight + AI' }).click();
+    await expect(page.getByText('Manual Add')).toBeVisible();
+
+    const aiNameBox = page.getByLabel('Food or product name for AI');
+    await expect(aiNameBox).toBeVisible();
+    const aiNameRect = await aiNameBox.boundingBox();
+    expect(aiNameRect?.height ?? 0).toBeGreaterThanOrEqual(72);
+    expect(aiNameRect?.width ?? 0).toBeGreaterThanOrEqual(260);
+
+    const jsonBox = page.locator('textarea[placeholder="Paste AI JSON response here..."]');
+    await jsonBox.fill(
+      JSON.stringify({
+        name: 'Oikos Triple Zero Yogurt',
+        servingLabel: '1 container (150g)',
+        servingGrams: 150,
+        kcal: 90,
+        proteinG: 15,
+        carbsG: 7,
+        fatG: 0,
+      }),
+    );
+
+    const selectBtn150 = page.getByRole('button', { name: 'Save & Select 150g (90 kcal)' });
+    await expect(selectBtn150).toBeVisible();
+    await selectBtn150.click();
+
+    await expect(page.getByRole('status')).toContainText('Added Oikos Triple Zero Yogurt');
+    await expect(page.getByRole('status')).toContainText('150g · +90 kcal (P15g');
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+    await expect(page.getByText(/90 kcal · P15g C7g F0g · 150g/)).toBeVisible();
+
+    // Liquid AI import (414 ml) switches to ml and logs 414ml instead of 100g
+    await page.getByRole('button', { name: 'Weight + AI' }).click();
+    await jsonBox.fill(
+      JSON.stringify({
+        name: 'Fairlife Core Power Vanilla',
+        servingLabel: '1 bottle (414 ml)',
+        servingUnit: 'ml',
+        servingGrams: 414,
+        kcal: 170,
+        proteinG: 26,
+        carbsG: 6,
+        fatG: 4.5,
+      }),
+    );
+
+    const selectBtn414 = page.getByRole('button', { name: 'Save & Select 414ml (170 kcal)' });
+    await expect(selectBtn414).toBeVisible();
+    await selectBtn414.click();
+
+    await expect(page.getByRole('status')).toContainText('Added Fairlife Core Power Vanilla');
+    await expect(page.getByRole('status')).toContainText('414ml · +170 kcal (P26');
+    await expect(page.getByText("Today's Meals (2)")).toBeVisible();
+  });
+
+  test('Meal Time Windows in Settings automatically select meal type when logging', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    const currentHour = new Date().getHours();
+
+    // Configure Breakfast/Lunch/Dinner windows so current hour strictly falls inside Dinner
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('heading', { name: 'Meal Time Windows (24h)' })).toBeVisible();
+
+    const bf = (currentHour + 2) % 24;
+    const lu = (currentHour + 4) % 24;
+    const diEnd = (currentHour + 1) % 24;
+    await page.getByLabel('Breakfast start hour').fill(String(bf));
+    await page.getByLabel('Breakfast end hour').fill(String(bf));
+    await page.getByLabel('Lunch start hour').fill(String(lu));
+    await page.getByLabel('Lunch end hour').fill(String(lu));
+    await page.getByLabel('Dinner start hour').fill(String(currentHour));
+    await page.getByLabel('Dinner end hour').fill(String(diEnd));
+    await page.getByRole('button', { name: 'Save Windows' }).click();
+
+    await page.getByRole('button', { name: 'Scale', exact: true }).click();
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await expect(page.locator('select').first()).toHaveValue('dinner');
+
+    // Tapping Barcode inside Manual Add automatically opens camera barcode scanner modal
+    await page.getByRole('button', { name: 'Barcode', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Scan Product Barcode' })).toBeVisible();
+  });
+
+  test('Auto-serving logs seed portion (Banana 118g), defaults bulk items to 100g, and normalizes per-serving Custom food', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    // 1) Seed food with standard serving (Banana 118g -> 105 kcal) logs 118g automatically in Auto mode
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await expect(page.getByLabel('Portion amount')).toHaveValue('');
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Banana');
+    await page.getByRole('button', { name: /Banana/i }).first().click();
+
+    await expect(page.getByRole('status')).toContainText('Added Banana');
+    await expect(page.getByRole('status')).toContainText('118g · +105 kcal');
+
+    // 2) Bulk meat without a fixed serving size (Chicken Breast) defaults reasonably to 100g (165 kcal)
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Chicken Breast');
+    await page.getByRole('button', { name: /Chicken Breast, grilled\/cooked/i }).first().click();
+    await expect(page.getByRole('status')).toContainText('100g · +165 kcal');
+
+    // 3) Create a custom food entered per 55g bar via Custom tab in Add Ingredient
+    const chickenRow = page.locator('[data-testid^="meal-row-"]').first();
+    const box = await chickenRow.boundingBox();
+    if (!box) throw new Error('Expected meal row bounding box');
+    await page.mouse.move(box.x + box.width - 24, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 20, box.y + box.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await expect(page.getByText('Edit Logged Meal')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Add Ingredient' }).click();
+    await page.getByRole('button', { name: 'Custom', exact: true }).click();
+    await page.locator('input[placeholder="Custom food name"]').fill('Quest Protein Bar');
+    await page.locator('input[placeholder="Serving size (g)"]').fill('55');
+    await page.locator('input[placeholder*="Serving label"]').fill('1 bar (55g)');
+    await page.locator('input[placeholder="kcal/55g"]').fill('210');
+    await page.locator('input[placeholder="P/55g"]').fill('20');
+    await page.locator('input[placeholder="C/55g"]').fill('22');
+    await page.locator('input[placeholder="F/55g"]').fill('7');
+    await expect(page.getByText(/Normalized: 381\.8 kcal\/100g/)).toBeVisible();
+    await page.getByRole('button', { name: 'Save Custom Food & Select' }).click();
+
+    await expect(page.getByText('Quest Protein Bar')).toBeVisible();
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.getByText('Edit Logged Meal')).toBeHidden();
+
+    // 4) Re-open Weight + Food in Auto mode and tap the saved custom bar -> logs 55g / 210 kcal directly
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Quest Protein Bar');
+    await page.getByRole('button', { name: /Quest Protein Bar/i }).first().click();
+
+    await expect(page.getByRole('status')).toContainText('Added Quest Protein Bar');
+    await expect(page.getByRole('status')).toContainText('55g · +210 kcal (P20g');
+  });
+
+  test('saves missing barcode items via Ask AI, Create Custom, and Search & Link for future local scans', async ({
+    page,
+  }) => {
+    await page.route('**/world.openfoodfacts.org/**', (route) =>
+      route.fulfill({ status: 404, body: '' }),
+    );
+    await page.route('**/api.nal.usda.gov/**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ foods: [] }),
+      }),
+    );
+
+    const openBarcodeTabAndLookup = async (code: string) => {
+      await page.getByRole('button', { name: 'Barcode Scan' }).click();
+      await expect(page.getByRole('heading', { name: 'Scan Product Barcode' })).toBeVisible();
+      await page.locator('.lucide-x').last().locator('..').click();
+      await expect(page.getByRole('heading', { name: 'Scan Product Barcode' })).toBeHidden();
+      await page.locator('input[placeholder="Enter UPC / EAN barcode..."]').fill(code);
+      await page.getByRole('button', { name: 'Lookup', exact: true }).click();
+    };
+
+    await page.goto('/');
+
+    // 1) Ask AI auto-saves immediately on parse (even without clicking Save & Select) + UPC-A/EAN-13 match
+    await openBarcodeTabAndLookup('099988877766');
+    await expect(page.getByText(/No product found.*099988877766/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Ask AI →' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Search & Link →' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create Custom →' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Ask AI →' }).click();
+    await page.locator('textarea[placeholder="Paste AI JSON response here..."]').fill(
+      JSON.stringify({
+        name: 'Alani Nu Witchs Brew',
+        servingLabel: '1 can (355 ml)',
+        servingUnit: 'ml',
+        servingGrams: 355,
+        kcal: 15,
+        proteinG: 0,
+        carbsG: 4,
+        fatG: 0,
+      }),
+    );
+    await expect(page.getByText('Saved to Food DB · #099988877766')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Close Manual Add' }).click();
+    await expect(page.getByText('Manual Add')).toBeHidden();
+
+    await openBarcodeTabAndLookup('0099988877766');
+    await expect(page.getByText('#099988877766')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Select 355ml (15 kcal)' })).toBeVisible();
+
+    // 2) Create Custom saves barcode permanently
+    await page.locator('input[placeholder="Enter UPC / EAN barcode..."]').fill('088877766655');
+    await page.getByRole('button', { name: 'Lookup', exact: true }).click();
+    await expect(page.getByText(/No product found.*088877766655/)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Create Custom →' }).click();
+    await expect(page.locator('input[placeholder="Barcode (optional)"]')).toHaveValue('088877766655');
+    await page.locator('input[placeholder="Custom food name"]').fill('Built Puff Bar');
+    await page.locator('input[placeholder="Serving size (g)"]').fill('40');
+    await page.locator('input[placeholder="kcal/40g"]').fill('140');
+    await page.locator('input[placeholder="P/40g"]').fill('17');
+    await page.locator('input[placeholder="C/40g"]').fill('14');
+    await page.locator('input[placeholder="F/40g"]').fill('2.5');
+    await page.getByRole('button', { name: 'Save Custom Food & Select' }).click();
+    await expect(page.getByRole('status')).toContainText('Added Built Puff Bar');
+    await expect(page.getByRole('status')).toContainText('40g · +140 kcal (P17g');
+
+    await openBarcodeTabAndLookup('088877766655');
+    await expect(page.getByText('#088877766655')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Select 40g (140 kcal)' })).toBeVisible();
+
+    // 3) Search & Link saves barcode onto existing food (Banana)
+    await page.locator('input[placeholder="Enter UPC / EAN barcode..."]').fill('077766655544');
+    await page.getByRole('button', { name: 'Lookup', exact: true }).click();
+    await expect(page.getByText(/No product found.*077766655544/)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Search & Link →' }).click();
+    await expect(page.getByText(/Linking barcode #077766655544/)).toBeVisible();
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Banana');
+    await page.getByRole('button', { name: /Banana/i }).first().click();
+    await expect(page.getByRole('status')).toContainText('Added Banana');
+    await expect(page.getByRole('status')).toContainText('118g · +105 kcal');
+
+    await openBarcodeTabAndLookup('077766655544');
+    await expect(page.getByText('#077766655544')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Select 118g (105 kcal)' })).toBeVisible();
+  });
+});

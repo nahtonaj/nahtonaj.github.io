@@ -27,6 +27,8 @@ jobs:
           cache: 'npm'
       - name: Install dependencies
         run: npm ci
+      - name: Install ScaleCal dependencies
+        run: npm --prefix projects/scalecal ci
       - name: Build project
         run: npm run build
       - name: Setup Pages

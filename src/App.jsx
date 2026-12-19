@@ -67,6 +67,12 @@ const expData = [
 
 const projData = [
     {
+        title: "ScaleCal",
+        tags: ["React", "Web Bluetooth", "PWA", "Nutrition"],
+        desc: "A tare-free smart kitchen scale calorie and macro tracker for the Etekcity ESN00 over Web Bluetooth. Tracks live weight step-ladder deltas, syncs real-time macros to the scale display, and supports barcode scanning, multi-DB search, and AI estimation.",
+        link: "/scalecal/"
+    },
+    {
         title: "GymSpot",
         tags: ["React", "Material Design 3", "Vite", "Discovery"],
         desc: "A specialized gym discovery and review platform. Filter training facilities by equipment specs (calibrated plates, deadlift platforms), lifting culture, contrast recovery amenities, and exclusive member day passes.",

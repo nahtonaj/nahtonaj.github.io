@@ -1,0 +1,413 @@
+import { getLocalDateKey } from '../data/db';
+import { hasAnyDetails } from './nutrients';
+import type { DetailedNutrients, FoodItem, MealEntry, MealType, SavedMeal } from './types';
+
+export type ParseImportResult =
+  | {
+      ok: true;
+      formatLabel: string;
+      entries: MealEntry[];
+      savedMeals: SavedMeal[];
+      foodItems: FoodItem[];
+      skippedRows: number;
+    }
+  | { ok: false; error: string };
+
+function normalizeHeader(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\([^)]*\)/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r' && text[i + 1] === '\n') {
+      row.push(cell);
+      if (row.some((c) => c.trim() !== '')) rows.push(row);
+      row = [];
+      cell = '';
+      i++;
+    } else if (ch === '\n' || ch === '\r') {
+      row.push(cell);
+      if (row.some((c) => c.trim() !== '')) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+
+  row.push(cell);
+  if (row.some((c) => c.trim() !== '')) rows.push(row);
+  return rows;
+}
+
+function parseNum(val: unknown): number | undefined {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : undefined;
+  if (typeof val !== 'string') return undefined;
+  const cleaned = val.trim().replace(/[^0-9.-]/g, '');
+  if (!cleaned) return undefined;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function parseDateAndTs(val: unknown): { dateKey: string; eatenAt: number } {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    const ms = val < 1e12 ? val * 1000 : val;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) {
+      return { dateKey: getLocalDateKey(d), eatenAt: d.getTime() };
+    }
+  }
+  if (typeof val === 'string' && val.trim()) {
+    const s = val.trim();
+    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (ymdMatch) {
+      const y = Number(ymdMatch[1]);
+      const m = Number(ymdMatch[2]);
+      const dNum = Number(ymdMatch[3]);
+      const d = new Date(y, m - 1, dNum, 12, 0, 0);
+      return { dateKey: s, eatenAt: d.getTime() };
+    }
+    const parsed = new Date(s);
+    if (!Number.isNaN(parsed.getTime())) {
+      return { dateKey: getLocalDateKey(parsed), eatenAt: parsed.getTime() };
+    }
+  }
+  const now = new Date();
+  return { dateKey: getLocalDateKey(now), eatenAt: now.getTime() };
+}
+
+function normalizeMealType(val: unknown): MealType {
+  const s = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  if (s.includes('break')) return 'breakfast';
+  if (s.includes('lunch')) return 'lunch';
+  if (s.includes('din') || s.includes('supper')) return 'dinner';
+  if (s.includes('snack')) return 'snack';
+  return 'snack';
+}
+
+function pickValue(record: Record<string, unknown>, aliases: string[]): unknown {
+  for (const key of aliases) {
+    if (record[key] !== undefined && record[key] !== null && String(record[key]).trim() !== '') {
+      return record[key];
+    }
+  }
+  return undefined;
+}
+
+function recordToMealEntry(
+  rawRecord: Record<string, unknown>,
+  idx: number,
+): MealEntry | null {
+  const norm: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rawRecord)) {
+    norm[normalizeHeader(k)] = v;
+  }
+
+  const kcal = parseNum(
+    pickValue(norm, ['calories', 'energy', 'energy_kcal', 'kcal', 'totalkcal', 'total_kcal']),
+  );
+  const proteinG =
+    parseNum(pickValue(norm, ['protein', 'protein_g', 'proteing', 'proteins'])) ?? 0;
+  const carbsG =
+    parseNum(
+      pickValue(norm, [
+        'carbs',
+        'carbohydrates',
+        'carbohydrate',
+        'total_carbohydrate',
+        'total_carbs',
+        'carbs_g',
+        'carbsg',
+      ]),
+    ) ?? 0;
+  const fatG =
+    parseNum(pickValue(norm, ['fat', 'total_fat', 'fat_g', 'fatg', 'fats'])) ?? 0;
+
+  const titleRaw = pickValue(norm, [
+    'name',
+    'title',
+    'food',
+    'food_name',
+    'meal',
+    'meal_name',
+    'description',
+    'item',
+  ]);
+  const title =
+    typeof titleRaw === 'string' && titleRaw.trim()
+      ? titleRaw.trim()
+      : `VeSync Nutrition Entry ${idx + 1}`;
+
+  if (kcal === undefined && proteinG === 0 && carbsG === 0 && fatG === 0) {
+    return null;
+  }
+
+  const computedKcal =
+    kcal !== undefined ? Math.round(kcal) : Math.round(proteinG * 4 + carbsG * 4 + fatG * 9);
+
+  const dateVal = pickValue(norm, [
+    'date',
+    'datekey',
+    'date_key',
+    'start_time',
+    'starttime',
+    'timestamp',
+    'time',
+    'day',
+    'eaten_at',
+    'eatenat',
+  ]);
+  const { dateKey, eatenAt } = parseDateAndTs(dateVal);
+  const mealType = normalizeMealType(
+    pickValue(norm, ['meal_type', 'mealtype', 'meal_category', 'category', 'meal']),
+  );
+  const grams = parseNum(pickValue(norm, ['grams', 'weight', 'weight_g', 'serving_g'])) ?? 0;
+
+  const details: DetailedNutrients = {};
+  const fiber = parseNum(pickValue(norm, ['fiber', 'dietary_fiber', 'fiberg']));
+  const sugar = parseNum(pickValue(norm, ['sugar', 'sugars', 'total_sugars', 'sugarg']));
+  const satFat = parseNum(pickValue(norm, ['saturated_fat', 'saturatedfatg', 'sat_fat']));
+  const unsatFat = parseNum(pickValue(norm, ['unsaturated_fat', 'unsaturatedfatg']));
+  const transFat = parseNum(pickValue(norm, ['trans_fat', 'transfatg']));
+  const chol = parseNum(pickValue(norm, ['cholesterol', 'cholesterolmg']));
+  const sodium = parseNum(pickValue(norm, ['sodium', 'sodiummg']));
+  const potassium = parseNum(pickValue(norm, ['potassium', 'potassiummg']));
+  const calcium = parseNum(pickValue(norm, ['calcium', 'calciummg']));
+  const iron = parseNum(pickValue(norm, ['iron', 'ironmg']));
+
+  if (fiber !== undefined) details.fiberG = Math.max(0, fiber);
+  if (sugar !== undefined) details.sugarG = Math.max(0, sugar);
+  if (satFat !== undefined) details.saturatedFatG = Math.max(0, satFat);
+  if (unsatFat !== undefined) details.unsaturatedFatG = Math.max(0, unsatFat);
+  if (transFat !== undefined) details.transFatG = Math.max(0, transFat);
+  if (chol !== undefined) details.cholesterolMg = Math.max(0, chol);
+  if (sodium !== undefined) details.sodiumMg = Math.max(0, sodium);
+  if (potassium !== undefined) details.potassiumMg = Math.max(0, potassium);
+  if (calcium !== undefined) details.calciumMg = Math.max(0, calcium);
+  if (iron !== undefined) details.ironMg = Math.max(0, iron);
+
+  const cleanP = Math.round(Math.max(0, proteinG) * 10) / 10;
+  const cleanC = Math.round(Math.max(0, carbsG) * 10) / 10;
+  const cleanF = Math.round(Math.max(0, fatG) * 10) / 10;
+  const entryDetails = hasAnyDetails(details) ? details : undefined;
+
+  return {
+    id: `imp-${dateKey}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+    version: 1,
+    dateKey,
+    eatenAt,
+    mealType,
+    title,
+    sourceType: 'vesync_import',
+    totalKcal: Math.max(0, computedKcal),
+    proteinG: cleanP,
+    carbsG: cleanC,
+    fatG: cleanF,
+    details: entryDetails,
+    components: [
+      {
+        id: `imp-c-${idx}`,
+        label: title,
+        grams: Math.max(0, grams),
+        kcal: Math.max(0, computedKcal),
+        proteinG: cleanP,
+        carbsG: cleanC,
+        fatG: cleanF,
+        details: entryDetails,
+        source: 'VeSync / Health Connect Import',
+      },
+    ],
+  };
+}
+
+export function parseNutritionImport(rawText: string): ParseImportResult {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Paste CSV/JSON data or choose a file to import.' };
+  }
+
+  // 1. JSON formats (ScaleCal Backup OR JSON array of nutrition records)
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+        const obj = parsed as {
+          mealEntries?: MealEntry[];
+          savedMeals?: SavedMeal[];
+          foodItems?: FoodItem[];
+        };
+        if (
+          Array.isArray(obj.mealEntries) ||
+          Array.isArray(obj.savedMeals) ||
+          Array.isArray(obj.foodItems)
+        ) {
+          return {
+            ok: true,
+            formatLabel: 'ScaleCal JSON Backup',
+            entries: Array.isArray(obj.mealEntries) ? obj.mealEntries : [],
+            savedMeals: Array.isArray(obj.savedMeals) ? obj.savedMeals : [],
+            foodItems: Array.isArray(obj.foodItems) ? obj.foodItems : [],
+            skippedRows: 0,
+          };
+        }
+        const single = recordToMealEntry(parsed as Record<string, unknown>, 0);
+        if (single) {
+          return {
+            ok: true,
+            formatLabel: 'JSON Nutrition Record',
+            entries: [single],
+            savedMeals: [],
+            foodItems: [],
+            skippedRows: 0,
+          };
+        }
+      }
+
+      if (Array.isArray(parsed)) {
+        const entries: MealEntry[] = [];
+        let skipped = 0;
+        parsed.forEach((row, idx) => {
+          if (row && typeof row === 'object') {
+            const entry = recordToMealEntry(row as Record<string, unknown>, idx);
+            if (entry) entries.push(entry);
+            else skipped++;
+          } else {
+            skipped++;
+          }
+        });
+        if (entries.length === 0) {
+          return { ok: false, error: 'JSON array contained no recognizable nutrition records.' };
+        }
+        return {
+          ok: true,
+          formatLabel: 'Health Connect / Nutrition JSON',
+          entries,
+          savedMeals: [],
+          foodItems: [],
+          skippedRows: skipped,
+        };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Invalid JSON: ${err instanceof Error ? err.message : 'parse failed'}`,
+      };
+    }
+  }
+
+  // 2. CSV format (Health Connect / VeSync export, Health Sync, or generic nutrition CSV)
+  const rows = parseCsvRows(trimmed);
+  if (rows.length < 2) {
+    return {
+      ok: false,
+      error: 'Expected a CSV header row plus at least one nutrition data row (or valid JSON).',
+    };
+  }
+
+  const headers = rows[0];
+  const entries: MealEntry[] = [];
+  let skipped = 0;
+
+  for (let r = 1; r < rows.length; r++) {
+    const rec: Record<string, unknown> = {};
+    for (let c = 0; c < headers.length; c++) {
+      rec[headers[c]] = rows[r][c] ?? '';
+    }
+    const entry = recordToMealEntry(rec, r - 1);
+    if (entry) {
+      entries.push(entry);
+    } else {
+      skipped++;
+    }
+  }
+
+  if (entries.length === 0) {
+    return {
+      ok: false,
+      error:
+        'Could not find nutrition columns (e.g. calories/energy, protein, carbs, fat, date) in CSV.',
+    };
+  }
+
+  return {
+    ok: true,
+    formatLabel: 'VeSync / Health Connect CSV',
+    entries,
+    savedMeals: [],
+    foodItems: [],
+    skippedRows: skipped,
+  };
+}
+
+function escapeCsvCell(val: string | number | undefined): string {
+  if (val === undefined || val === null) return '';
+  const s = String(val);
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function exportEntriesToCsv(entries: MealEntry[]): string {
+  const header = [
+    'date',
+    'mealType',
+    'title',
+    'kcal',
+    'proteinG',
+    'carbsG',
+    'fatG',
+    'fiberG',
+    'sugarG',
+    'saturatedFatG',
+    'sodiumMg',
+    'sourceType',
+  ].join(',');
+
+  const lines = entries.map((e) =>
+    [
+      escapeCsvCell(e.dateKey),
+      escapeCsvCell(e.mealType),
+      escapeCsvCell(e.title),
+      escapeCsvCell(e.totalKcal),
+      escapeCsvCell(e.proteinG),
+      escapeCsvCell(e.carbsG),
+      escapeCsvCell(e.fatG),
+      escapeCsvCell(e.details?.fiberG),
+      escapeCsvCell(e.details?.sugarG),
+      escapeCsvCell(e.details?.saturatedFatG),
+      escapeCsvCell(e.details?.sodiumMg),
+      escapeCsvCell(e.sourceType),
+    ].join(','),
+  );
+
+  return [header, ...lines].join('\n');
+}
