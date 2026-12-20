@@ -170,6 +170,8 @@ export interface DailyGoals {
 
 export interface GeminiComponent {
   name: string;
+  portionLabel?: string;
+  servingUnit?: 'g' | 'ml';
   estimatedGrams: number;
   kcal: number;
   proteinG: number;

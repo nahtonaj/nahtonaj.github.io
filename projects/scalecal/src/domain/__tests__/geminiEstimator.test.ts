@@ -254,4 +254,76 @@ describe('geminiEstimator', () => {
     );
     expect(aiNormalized.ok && aiNormalized.item.barcode).toBe('099988877766');
   });
+
+  it('builds a portion-breakdown multi-item meal prompt without a fake 500g scale weight', () => {
+    const prompt = buildGeminiPrompt({
+      description: '2 scrambled eggs, 2 slices sourdough toast, 1 tbsp butter, 240ml orange juice',
+    });
+    expect(prompt).not.toContain('500 g');
+    expect(prompt).not.toContain('Measured gross weight on scale');
+    expect(prompt).toContain('EVERY distinct food item listed separately');
+    expect(prompt).toContain('portionLabel');
+    expect(prompt).toContain('servingUnit');
+    expect(prompt).toContain('exact sum of component estimatedGrams');
+    expect(prompt).toContain('"schemaVersion": 2');
+  });
+
+  it('includes total servings note when building a batch meal prompt', () => {
+    const prompt = buildGeminiPrompt({
+      description: 'Turkey chili: 1 lb turkey, 2 cans black beans, 1 can diced tomatoes',
+      servings: 4,
+    });
+    expect(prompt).toContain('Total servings in this meal/batch: 4');
+    expect(prompt).toContain('across all 4 servings combined');
+  });
+
+  it('parses portion-based multi-item meal JSON even when grossWeightG/container/netFoodWeightG are omitted', () => {
+    const portionMeal = JSON.stringify({
+      schemaVersion: 2,
+      title: 'Eggs, Toast & OJ Breakfast',
+      components: [
+        {
+          name: 'Scrambled Eggs',
+          portionLabel: '2 large eggs',
+          servingUnit: 'g',
+          estimatedGrams: 100,
+          kcal: 148,
+          proteinG: 10,
+          carbsG: 1.6,
+          fatG: 11,
+        },
+        {
+          name: 'Sourdough Toast',
+          portionLabel: '2 slices',
+          servingUnit: 'g',
+          estimatedGrams: 90,
+          kcal: 245,
+          proteinG: 9,
+          carbsG: 48,
+          fatG: 1.5,
+        },
+        {
+          name: 'Orange Juice',
+          portionLabel: '1 cup',
+          servingUnit: 'ml',
+          estimatedGrams: 240,
+          kcal: 110,
+          proteinG: 1.7,
+          carbsG: 26,
+          fatG: 0.5,
+        },
+      ],
+    });
+    const res = parseGeminiOutput(portionMeal);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.container.estimatedTareG).toBe(0);
+      expect(res.data.netFoodWeightG).toBe(430);
+      expect(res.data.grossWeightG).toBe(430);
+      expect(res.data.totalKcal).toBe(503);
+      expect(res.data.components[0].portionLabel).toBe('2 large eggs');
+      expect(res.data.components[2].servingUnit).toBe('ml');
+      expect(res.warnings).toEqual([]);
+    }
+  });
 });

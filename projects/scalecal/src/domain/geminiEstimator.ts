@@ -23,6 +23,8 @@ export const DetailedNutrientsSchema = z.object({
 
 export const GeminiComponentSchema = z.object({
   name: z.string().min(1),
+  portionLabel: z.string().optional(),
+  servingUnit: z.enum(['g', 'ml']).optional(),
   estimatedGrams: z.number().nonnegative(),
   kcal: z.number().nonnegative(),
   proteinG: z.number().nonnegative(),
@@ -32,30 +34,153 @@ export const GeminiComponentSchema = z.object({
   source: z.string().optional(),
 });
 
-export const GeminiEstimateSchema = z.object({
+const GeminiEstimateRawSchema = z.object({
   schemaVersion: z.union([z.literal(1), z.literal(2)]).default(2),
   title: z.string().min(1),
-  grossWeightG: z.number().positive(),
-  container: z.object({
-    label: z.string().min(1),
-    estimatedTareG: z.number().nonnegative(),
-  }),
-  netFoodWeightG: z.number().positive(),
+  grossWeightG: z.number().positive().optional(),
+  container: z
+    .object({
+      label: z.string().min(1),
+      estimatedTareG: z.number().nonnegative(),
+    })
+    .optional(),
+  netFoodWeightG: z.number().positive().optional(),
   components: z.array(GeminiComponentSchema).min(1),
-  totalKcal: z.number().nonnegative(),
-  kcalRangeLow: z.number().nonnegative(),
-  kcalRangeHigh: z.number().nonnegative(),
+  totalKcal: z.number().nonnegative().optional(),
+  kcalRangeLow: z.number().nonnegative().optional(),
+  kcalRangeHigh: z.number().nonnegative().optional(),
   assumptions: z.array(z.string()).default([]),
   citations: z.array(z.string()).default([]),
 });
 
+export const GeminiEstimateSchema = GeminiEstimateRawSchema.transform((raw): GeminiEstimate => {
+  const componentGramSum = Math.max(
+    1,
+    Math.round(raw.components.reduce((acc, c) => acc + c.estimatedGrams, 0) * 10) / 10,
+  );
+  const componentKcalSum = Math.round(raw.components.reduce((acc, c) => acc + c.kcal, 0));
+  const container = raw.container ?? {
+    label: 'No container (portion estimate)',
+    estimatedTareG: 0,
+  };
+  const netFoodWeightG = raw.netFoodWeightG ?? componentGramSum;
+  const grossWeightG =
+    raw.grossWeightG ?? Math.round((netFoodWeightG + container.estimatedTareG) * 10) / 10;
+  const totalKcal = raw.totalKcal ?? componentKcalSum;
+  const kcalRangeLow = raw.kcalRangeLow ?? Math.round(totalKcal * 0.9);
+  const kcalRangeHigh = raw.kcalRangeHigh ?? Math.round(totalKcal * 1.1);
+  return {
+    schemaVersion: raw.schemaVersion,
+    title: raw.title,
+    grossWeightG,
+    container,
+    netFoodWeightG,
+    components: raw.components,
+    totalKcal,
+    kcalRangeLow,
+    kcalRangeHigh,
+    assumptions: raw.assumptions,
+    citations: raw.citations,
+  };
+});
+
 export interface PromptInput {
   description: string;
-  grossWeightG: number;
+  grossWeightG?: number | null;
   containerPreset?: ContainerPreset | null;
+  servings?: number | null;
 }
 
 export function buildGeminiPrompt(input: PromptInput): string {
+  const hasWeight =
+    typeof input.grossWeightG === 'number' &&
+    Number.isFinite(input.grossWeightG) &&
+    input.grossWeightG > 0;
+  const hasMultipleServings =
+    typeof input.servings === 'number' && Number.isFinite(input.servings) && input.servings > 1;
+  const servingsLine = hasMultipleServings
+    ? `Total servings in this meal/batch: ${input.servings} (report total amounts across all ${input.servings} servings combined; ScaleCal handles splitting servings).`
+    : null;
+
+  if (!hasWeight) {
+    const containerLine = input.containerPreset
+      ? `Optional container reference: "${input.containerPreset.name}" = ${input.containerPreset.tareGrams} g tare (food weights below should still be net edible portions).`
+      : `No scale weight provided — set "container": { "label": "No container (portion estimate)", "estimatedTareG": 0 }.`;
+
+    return [
+      `Create a complete meal breakdown with EVERY distinct food item listed separately, broken down by its described or standard portion size converted to grams (or ml for liquids). Estimate calories, macros (protein, carbs, fat), and detailed micronutrients (fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, vitamins A/C/D/B12) using official brand/restaurant nutrition or USDA values.`,
+      ``,
+      `Meal description: ${input.description.trim()}`,
+      servingsLine,
+      containerLine,
+      ``,
+      `Requirements:`,
+      `1. Break the meal into multiple separate "components" — one entry per distinct food item or ingredient (never lump the whole meal into one row).`,
+      `2. For each component, set "portionLabel" to the human-readable portion (e.g., "2 large eggs", "1 cup cooked", "1 tbsp"), set "estimatedGrams" to that portion converted to grams (or ml for liquids with "servingUnit": "ml"), and compute kcal, proteinG, carbsG, fatG, and details for THAT exact portion.`,
+      `3. Respect portion modifiers (e.g. "double", "half", "light", "extra", "no"). When no portion is specified for an item, use its standard serving size converted to grams (or 100 g if none exists).`,
+      `4. Set "netFoodWeightG" to the exact sum of component estimatedGrams, "grossWeightG" to netFoodWeightG + container.estimatedTareG, and "totalKcal" to the exact sum of component kcal.`,
+      `5. Include per-component "details" with fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, and vitamins A (mcg RAE), C (mg), D (mcg), B12 (mcg). Omit any unknown micronutrient key rather than guessing wildly.`,
+      `6. Respond with ONLY a single fenced JSON code block matching this exact schema (no extra commentary outside the code block):`,
+      ``,
+      '```json',
+      `{`,
+      `  "schemaVersion": 2,`,
+      `  "title": "Short meal title",`,
+      `  "grossWeightG": 340,`,
+      `  "container": { "label": "No container (portion estimate)", "estimatedTareG": 0 },`,
+      `  "netFoodWeightG": 340,`,
+      `  "components": [`,
+      `    {`,
+      `      "name": "Scrambled Eggs",`,
+      `      "portionLabel": "2 large eggs",`,
+      `      "servingUnit": "g",`,
+      `      "estimatedGrams": 100,`,
+      `      "kcal": 148,`,
+      `      "proteinG": 10,`,
+      `      "carbsG": 1.6,`,
+      `      "fatG": 11,`,
+      `      "details": {`,
+      `        "fiberG": 0,`,
+      `        "sugarG": 1.1,`,
+      `        "saturatedFatG": 3.3,`,
+      `        "unsaturatedFatG": 5.8,`,
+      `        "transFatG": 0,`,
+      `        "cholesterolMg": 277,`,
+      `        "sodiumMg": 145,`,
+      `        "potassiumMg": 132,`,
+      `        "calciumMg": 56,`,
+      `        "ironMg": 1.6,`,
+      `        "vitaminAMcg": 160,`,
+      `        "vitaminDMcg": 2.0,`,
+      `        "vitaminB12Mcg": 0.9`,
+      `      },`,
+      `      "source": "USDA FoodData Central"`,
+      `    },`,
+      `    {`,
+      `      "name": "Sourdough Toast",`,
+      `      "portionLabel": "2 slices",`,
+      `      "servingUnit": "g",`,
+      `      "estimatedGrams": 90,`,
+      `      "kcal": 245,`,
+      `      "proteinG": 9,`,
+      `      "carbsG": 48,`,
+      `      "fatG": 1.5,`,
+      `      "source": "USDA FoodData Central"`,
+      `    }`,
+      `  ],`,
+      `  "totalKcal": 393,`,
+      `  "kcalRangeLow": 355,`,
+      `  "kcalRangeHigh": 435,`,
+      `  "assumptions": ["Used standard large eggs (~50 g each) and medium sourdough slices (~45 g each)"],`,
+      `  "citations": ["https://..."]`,
+      `}`,
+      '```',
+    ]
+      .filter((line): line is string => line !== null)
+      .join('\n');
+  }
+
+  const grossWeightG = input.grossWeightG as number;
   const containerLine = input.containerPreset
     ? `Known container tare weight: "${input.containerPreset.name}" = ${input.containerPreset.tareGrams} g.`
     : `Estimate the packaging/container tare weight if mentioned (e.g., paper/fiber bowl ~28-35g, plastic lid ~10-15g; 0g if plated without container).`;
@@ -64,12 +189,13 @@ export function buildGeminiPrompt(input: PromptInput): string {
     `Estimate calories, macros (protein, carbs, fat), and detailed micronutrients (fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, vitamins A/C/D/B12) for this meal using web search for official restaurant/brand standard portion sizes converted to grams (or USDA per-100g values when no standard portion size exists).`,
     ``,
     `Meal description: ${input.description.trim()}`,
-    `Measured gross weight on scale: ${input.grossWeightG} g`,
+    `Measured gross weight on scale: ${grossWeightG} g`,
+    servingsLine,
     containerLine,
     ``,
     `Requirements:`,
     `1. Compute netFoodWeightG = grossWeightG - container.estimatedTareG.`,
-    `2. Respect portion modifiers (e.g. "double", "light", "extra", "no").`,
+    `2. Break the meal into separate "components" (one per distinct food item/ingredient) with a concise "portionLabel" (e.g., "1 scoop", "2 slices", "1 tbsp") and respect portion modifiers (e.g. "double", "light", "extra", "no").`,
     `3. Proportionally scale component estimatedGrams so they sum closely to netFoodWeightG.`,
     `4. Include per-component "details" with fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, and vitamins A (mcg RAE), C (mg), D (mcg), B12 (mcg). Omit any unknown micronutrient key rather than guessing wildly.`,
     `5. Respond with ONLY a single fenced JSON code block matching this exact schema (no extra commentary outside the code block):`,
@@ -78,12 +204,14 @@ export function buildGeminiPrompt(input: PromptInput): string {
     `{`,
     `  "schemaVersion": 2,`,
     `  "title": "Short meal title",`,
-    `  "grossWeightG": ${input.grossWeightG},`,
+    `  "grossWeightG": ${grossWeightG},`,
     `  "container": { "label": "Container name", "estimatedTareG": 30 },`,
-    `  "netFoodWeightG": ${Math.max(1, input.grossWeightG - (input.containerPreset?.tareGrams ?? 30))},`,
+    `  "netFoodWeightG": ${Math.max(1, grossWeightG - (input.containerPreset?.tareGrams ?? 30))},`,
     `  "components": [`,
     `    {`,
     `      "name": "Ingredient",`,
+    `      "portionLabel": "1 scoop (~150 g)",`,
+    `      "servingUnit": "g",`,
     `      "estimatedGrams": 150,`,
     `      "kcal": 210,`,
     `      "proteinG": 18,`,
@@ -115,7 +243,9 @@ export function buildGeminiPrompt(input: PromptInput): string {
     `  "citations": ["https://..."]`,
     `}`,
     '```',
-  ].join('\n');
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
 }
 
 export type ParseGeminiResult =
@@ -189,6 +319,15 @@ export function parseGeminiOutput(rawText: string): ParseGeminiResult {
       `Component weights sum to ${Math.round(componentGramSum)} g vs netFoodWeightG ${Math.round(data.netFoodWeightG)} g.`,
     );
   }
+  const componentKcalSum = data.components.reduce((acc, c) => acc + c.kcal, 0);
+  if (
+    Math.abs(componentKcalSum - data.totalKcal) > 25 &&
+    Math.abs(componentKcalSum - data.totalKcal) > data.totalKcal * 0.1
+  ) {
+    warnings.push(
+      `Component calories sum to ${Math.round(componentKcalSum)} kcal vs totalKcal ${Math.round(data.totalKcal)} kcal.`,
+    );
+  }
 
   return { ok: true, data, warnings };
 }
@@ -196,7 +335,7 @@ export function parseGeminiOutput(rawText: string): ParseGeminiResult {
 function buildRepairPrompt(previousOutput: string, reason: string): string {
   return [
     `Your previous JSON output had a formatting/schema error (${reason}).`,
-    `Please return ONLY a single valid \`\`\`json\`\`\` block matching schemaVersion 2 with numeric values for grossWeightG, container.estimatedTareG, netFoodWeightG, components[].{name,estimatedGrams,kcal,proteinG,carbsG,fatG,details}, totalKcal, kcalRangeLow, kcalRangeHigh, assumptions, and citations.`,
+    `Please return ONLY a single valid \`\`\`json\`\`\` block matching schemaVersion 2 with a "title", "components" array (each item with name, optional portionLabel, optional servingUnit ["g"|"ml"], estimatedGrams, kcal, proteinG, carbsG, fatG, details), optional container.estimatedTareG / grossWeightG / netFoodWeightG (matching component sum when no scale weight was provided), totalKcal, kcalRangeLow, kcalRangeHigh, assumptions, and citations.`,
     ``,
     `Previous text to fix:`,
     previousOutput.slice(0, 1200),

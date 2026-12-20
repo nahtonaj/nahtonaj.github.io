@@ -521,4 +521,84 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await page.getByRole('button', { name: 'Previous day' }).click();
     await expect(page.getByText("Today's Meals (0)")).toBeVisible();
   });
+
+  test('creates a multi-item portion-breakdown meal via AI prompt without requiring scale weight', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'AI', exact: true }).click();
+
+    await expect(page.getByText('Create Meal with AI')).toBeVisible();
+    await expect(page.getByText('Portion breakdown', { exact: true })).toBeVisible();
+
+    await page
+      .locator('textarea[placeholder*="Describe your meal or batch"]')
+      .fill('2 scrambled eggs, 2 slices sourdough toast, 1 cup orange juice');
+    await page.getByLabel('Meal servings').fill('2');
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+
+    const preview = page.locator('pre');
+    await expect(preview).toContainText('EVERY distinct food item listed separately');
+    await expect(preview).toContainText('portionLabel');
+    await expect(preview).toContainText('Total servings in this meal/batch: 2');
+    await expect(preview).not.toContainText('500 g');
+    await expect(preview).not.toContainText('Measured gross weight on scale');
+
+    await page.getByRole('button', { name: /2\. Paste & Log/ }).click();
+    const portionMealJson = JSON.stringify({
+      schemaVersion: 2,
+      title: 'Eggs, Toast & OJ',
+      components: [
+        {
+          name: 'Scrambled Eggs',
+          portionLabel: '2 large eggs',
+          servingUnit: 'g',
+          estimatedGrams: 100,
+          kcal: 148,
+          proteinG: 10,
+          carbsG: 1.6,
+          fatG: 11,
+        },
+        {
+          name: 'Sourdough Toast',
+          portionLabel: '2 slices',
+          servingUnit: 'g',
+          estimatedGrams: 90,
+          kcal: 245,
+          proteinG: 9,
+          carbsG: 48,
+          fatG: 1.5,
+        },
+        {
+          name: 'Orange Juice',
+          portionLabel: '1 cup',
+          servingUnit: 'ml',
+          estimatedGrams: 240,
+          kcal: 110,
+          proteinG: 1.7,
+          carbsG: 26,
+          fatG: 0.5,
+        },
+      ],
+    });
+    await page
+      .locator('textarea[placeholder*="Paste AI JSON response here"]')
+      .fill(portionMealJson);
+
+    await expect(page.getByRole('heading', { name: 'Eggs, Toast & OJ' })).toBeVisible();
+    await expect(page.getByText('Portion breakdown • 3 items • 2 srv')).toBeVisible();
+    await expect(page.getByText('2 large eggs', { exact: true })).toBeVisible();
+    await expect(page.getByText('2 slices', { exact: true })).toBeVisible();
+    await expect(page.getByText('240ml • 110 kcal', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Tare \(/)).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Save (2 srv)' }).click();
+    await expect(page.getByRole('status')).toContainText('2 servings');
+
+    await page.getByRole('button', { name: 'Log 503 kcal' }).click();
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+    await page.locator('[data-testid^="meal-row-"]').first().click();
+    await expect(page.getByText(/Scrambled Eggs — 2 large eggs/)).toBeVisible();
+    await expect(page.getByText(/Orange Juice — 1 cup/)).toBeVisible();
+  });
 });
