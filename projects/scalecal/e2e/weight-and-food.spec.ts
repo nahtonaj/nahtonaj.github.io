@@ -538,6 +538,9 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
 
     const preview = page.locator('pre');
+    await expect(preview).toContainText('Cross-reference nutritional facts using live web search');
+    await expect(preview).toContainText('USDA FoodData Central');
+    await expect(preview).toContainText('Open Food Facts');
     await expect(preview).toContainText('EVERY distinct food item listed separately');
     await expect(preview).toContainText('portionLabel');
     await expect(preview).toContainText('Total servings in this meal/batch: 2');

@@ -29,6 +29,11 @@ describe('geminiEstimator', () => {
     expect(prompt).toContain('"schemaVersion": 2');
     expect(prompt).toContain('saturatedFatG');
     expect(prompt).toContain('vitaminB12Mcg');
+    expect(prompt).toContain('Cross-reference nutritional facts using live web search');
+    expect(prompt).toContain('USDA FoodData Central');
+    expect(prompt).toContain('Open Food Facts');
+    expect(prompt).toContain('rather than estimating from memory');
+    expect(prompt).toContain('~4*P + 4*C + 9*F');
   });
 
   it('extracts JSON wrapped in prose and markdown fences with trailing commas', () => {
@@ -86,6 +91,11 @@ describe('geminiEstimator', () => {
     expect(prompt).toContain('servingGrams');
     expect(prompt).toContain('servingLabel');
     expect(prompt).toContain('"servingGrams": 100');
+    expect(prompt).toContain('Cross-reference nutritional facts using live web search');
+    expect(prompt).toContain('USDA FoodData Central');
+    expect(prompt).toContain('Open Food Facts');
+    expect(prompt).toContain('~4*P + 4*C + 9*F');
+    expect(prompt).toContain('"assumptions"');
   });
 
   it('parses standard-portion SAMPLE_GEMINI_FOOD_JSON (150g) and normalizes to per-100g FoodItem', () => {
@@ -266,6 +276,9 @@ describe('geminiEstimator', () => {
     expect(prompt).toContain('servingUnit');
     expect(prompt).toContain('exact sum of component estimatedGrams');
     expect(prompt).toContain('"schemaVersion": 2');
+    expect(prompt).toContain('Cross-reference nutritional facts using live web search');
+    expect(prompt).toContain('Open Food Facts');
+    expect(prompt).toContain('~4*P + 4*C + 9*F');
   });
 
   it('includes total servings note when building a batch meal prompt', () => {

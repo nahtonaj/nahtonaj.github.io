@@ -84,6 +84,9 @@ export const GeminiEstimateSchema = GeminiEstimateRawSchema.transform((raw): Gem
   };
 });
 
+const CROSS_REFERENCE_GUIDANCE =
+  'Cross-reference nutritional facts using live web search against authoritative online resources — official brand/manufacturer Nutrition Facts labels, restaurant nutrition calculators, USDA FoodData Central (fdc.nal.usda.gov), or Open Food Facts — rather than estimating from memory. Verify calories align with macros (~4*P + 4*C + 9*F), include every verified URL in "citations" (and source name per item where applicable), and flag any discrepancies or unverified estimates in "assumptions".';
+
 export interface PromptInput {
   description: string;
   grossWeightG?: number | null;
@@ -108,19 +111,20 @@ export function buildGeminiPrompt(input: PromptInput): string {
       : `No scale weight provided — set "container": { "label": "No container (portion estimate)", "estimatedTareG": 0 }.`;
 
     return [
-      `Create a complete meal breakdown with EVERY distinct food item listed separately, broken down by its described or standard portion size converted to grams (or ml for liquids). Estimate calories, macros (protein, carbs, fat), and detailed micronutrients (fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, vitamins A/C/D/B12) using official brand/restaurant nutrition or USDA values.`,
+      `Create a complete meal breakdown with EVERY distinct food item listed separately, broken down by its described or standard portion size converted to grams (or ml for liquids). ${CROSS_REFERENCE_GUIDANCE}`,
       ``,
       `Meal description: ${input.description.trim()}`,
       servingsLine,
       containerLine,
       ``,
       `Requirements:`,
-      `1. Break the meal into multiple separate "components" — one entry per distinct food item or ingredient (never lump the whole meal into one row).`,
-      `2. For each component, set "portionLabel" to the human-readable portion (e.g., "2 large eggs", "1 cup cooked", "1 tbsp"), set "estimatedGrams" to that portion converted to grams (or ml for liquids with "servingUnit": "ml"), and compute kcal, proteinG, carbsG, fatG, and details for THAT exact portion.`,
-      `3. Respect portion modifiers (e.g. "double", "half", "light", "extra", "no"). When no portion is specified for an item, use its standard serving size converted to grams (or 100 g if none exists).`,
-      `4. Set "netFoodWeightG" to the exact sum of component estimatedGrams, "grossWeightG" to netFoodWeightG + container.estimatedTareG, and "totalKcal" to the exact sum of component kcal.`,
-      `5. Include per-component "details" with fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, and vitamins A (mcg RAE), C (mg), D (mcg), B12 (mcg). Omit any unknown micronutrient key rather than guessing wildly.`,
-      `6. Respond with ONLY a single fenced JSON code block matching this exact schema (no extra commentary outside the code block):`,
+      `1. Cross-reference each item's nutrition facts (calories, protein, carbs, fat, micronutrients, and standard serving weight) against authoritative online sources (brand/manufacturer Nutrition Facts, restaurant calculators, USDA FoodData Central, or Open Food Facts) rather than relying on memory. Verify kcal matches macros (~4*P + 4*C + 9*F), cite source names in each component's "source", and list all source URLs in "citations".`,
+      `2. Break the meal into multiple separate "components" — one entry per distinct food item or ingredient (never lump the whole meal into one row).`,
+      `3. For each component, set "portionLabel" to the human-readable portion (e.g., "2 large eggs", "1 cup cooked", "1 tbsp"), set "estimatedGrams" to that portion converted to grams (or ml for liquids with "servingUnit": "ml"), and compute kcal, proteinG, carbsG, fatG, and details for THAT exact portion.`,
+      `4. Respect portion modifiers (e.g. "double", "half", "light", "extra", "no"). When no portion is specified for an item, use its standard serving size converted to grams (or 100 g if none exists).`,
+      `5. Set "netFoodWeightG" to the exact sum of component estimatedGrams, "grossWeightG" to netFoodWeightG + container.estimatedTareG, and "totalKcal" to the exact sum of component kcal.`,
+      `6. Include per-component "details" with fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, and vitamins A (mcg RAE), C (mg), D (mcg), B12 (mcg). Omit any unknown micronutrient key rather than guessing wildly.`,
+      `7. Note any conflicting online sources or fallback assumptions in "assumptions". Respond with ONLY a single fenced JSON code block matching this exact schema (no extra commentary outside the code block):`,
       ``,
       '```json',
       `{`,
@@ -186,7 +190,7 @@ export function buildGeminiPrompt(input: PromptInput): string {
     : `Estimate the packaging/container tare weight if mentioned (e.g., paper/fiber bowl ~28-35g, plastic lid ~10-15g; 0g if plated without container).`;
 
   return [
-    `Estimate calories, macros (protein, carbs, fat), and detailed micronutrients (fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, vitamins A/C/D/B12) for this meal using web search for official restaurant/brand standard portion sizes converted to grams (or USDA per-100g values when no standard portion size exists).`,
+    `Estimate calories, macros (protein, carbs, fat), and detailed micronutrients (fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, vitamins A/C/D/B12) for this meal using web search for official restaurant/brand standard portion sizes converted to grams (or USDA per-100g values when no standard portion size exists). ${CROSS_REFERENCE_GUIDANCE}`,
     ``,
     `Meal description: ${input.description.trim()}`,
     `Measured gross weight on scale: ${grossWeightG} g`,
@@ -194,11 +198,12 @@ export function buildGeminiPrompt(input: PromptInput): string {
     containerLine,
     ``,
     `Requirements:`,
-    `1. Compute netFoodWeightG = grossWeightG - container.estimatedTareG.`,
-    `2. Break the meal into separate "components" (one per distinct food item/ingredient) with a concise "portionLabel" (e.g., "1 scoop", "2 slices", "1 tbsp") and respect portion modifiers (e.g. "double", "light", "extra", "no").`,
-    `3. Proportionally scale component estimatedGrams so they sum closely to netFoodWeightG.`,
-    `4. Include per-component "details" with fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, and vitamins A (mcg RAE), C (mg), D (mcg), B12 (mcg). Omit any unknown micronutrient key rather than guessing wildly.`,
-    `5. Respond with ONLY a single fenced JSON code block matching this exact schema (no extra commentary outside the code block):`,
+    `1. Cross-reference every component's nutrition facts (calories, macros, micronutrients, and portion weights) against authoritative online sources (brand/manufacturer Nutrition Facts, restaurant calculators, USDA FoodData Central, or Open Food Facts) rather than relying on memory. Verify kcal matches macros (~4*P + 4*C + 9*F), cite source names in each component's "source", and list all source URLs in "citations".`,
+    `2. Compute netFoodWeightG = grossWeightG - container.estimatedTareG.`,
+    `3. Break the meal into separate "components" (one per distinct food item/ingredient) with a concise "portionLabel" (e.g., "1 scoop", "2 slices", "1 tbsp") and respect portion modifiers (e.g. "double", "light", "extra", "no").`,
+    `4. Proportionally scale component estimatedGrams so they sum closely to netFoodWeightG.`,
+    `5. Include per-component "details" with fiber, sugar, saturated/unsaturated/trans fats, cholesterol, sodium, potassium, calcium, iron, and vitamins A (mcg RAE), C (mg), D (mcg), B12 (mcg). Omit any unknown micronutrient key rather than guessing wildly.`,
+    `6. Note any conflicting online sources or fallback assumptions in "assumptions". Respond with ONLY a single fenced JSON code block matching this exact schema (no extra commentary outside the code block):`,
     ``,
     '```json',
     `{`,
@@ -586,19 +591,20 @@ export function buildSingleFoodGeminiPrompt(params: {
     .join('\n');
 
   return [
-    'You are a nutrition database assistant. Identify this food or packaged product and return its nutrition values by its STANDARD PORTION SIZE converted to grams (or for 100 g if the item has no standard portion size).',
+    `You are a nutrition database assistant. Identify this food or packaged product and return its nutrition values by its STANDARD PORTION SIZE converted to grams (or for 100 g if the item has no standard portion size). ${CROSS_REFERENCE_GUIDANCE}`,
     '',
     'Target item:',
     targetLines || '- Food item (identify from name/barcode)',
     '',
     'Instructions:',
-    '1. If the product/food has a standard serving or portion size (label serving, 1 container, 1 scoop, 1 bar, 1 bottle, 1 piece, 1 cup, etc.), convert that portion weight to grams ("servingGrams", or for liquids/drinks set "servingUnit": "ml" with the ml volume in "servingGrams", plus a concise "servingLabel" like "1 bottle (414 ml)") and return all nutrient fields for THAT standard serving.',
-    '2. If no standard portion size exists (for example bulk/loose meat, produce, or grains without a defined serving), set "servingGrams": 100, "servingLabel": "100 g", and return values per 100 g.',
+    '1. Cross-reference this exact product (including barcode if given) using live web search against authoritative online sources — official brand/manufacturer Nutrition Facts label, restaurant nutrition calculator, Open Food Facts, or USDA FoodData Central (fdc.nal.usda.gov) — rather than guessing from memory. Verify kcal matches macros (~4*P + 4*C + 9*F), include verified URL(s) in "citations", and note any discrepancy or fallback in "assumptions".',
+    '2. If the product/food has a standard serving or portion size (label serving, 1 container, 1 scoop, 1 bar, 1 bottle, 1 piece, 1 cup, etc.), convert that portion weight to grams ("servingGrams", or for liquids/drinks set "servingUnit": "ml" with the ml volume in "servingGrams", plus a concise "servingLabel" like "1 bottle (414 ml)") and return all nutrient fields for THAT standard serving.',
+    '3. If no standard portion size exists (for example bulk/loose meat, produce, or grains without a defined serving), set "servingGrams": 100, "servingLabel": "100 g", and return values per 100 g.',
     hasDelta
-      ? `3. Context: the user weighed ${params.deltaGrams} g on their kitchen scale. Still report the item's standard serving ("servingGrams" and matching nutrients, or 100 g if none); ScaleCal will automatically normalize and scale to ${params.deltaGrams} g.`
-      : '3. Report kcal, proteinG, carbsG, fatG, and details strictly matching the weight in "servingGrams" (ScaleCal will auto-normalize per-100g values).',
-    '4. Include detailed fats, fiber, sugar, sodium, cholesterol, and vitamins/minerals for that serving when known (omit unknown fields rather than inventing wild numbers).',
-    '5. Respond with ONLY valid JSON matching this schema (no markdown commentary outside the JSON block):',
+      ? `4. Context: the user weighed ${params.deltaGrams} g on their kitchen scale. Still report the item's standard serving ("servingGrams" and matching nutrients, or 100 g if none); ScaleCal will automatically normalize and scale to ${params.deltaGrams} g.`
+      : '4. Report kcal, proteinG, carbsG, fatG, and details strictly matching the weight in "servingGrams" (ScaleCal will auto-normalize per-100g values).',
+    '5. Include detailed fats, fiber, sugar, sodium, cholesterol, and vitamins/minerals for that serving when known (omit unknown fields rather than inventing wild numbers).',
+    '6. Respond with ONLY valid JSON matching this schema (no markdown commentary outside the JSON block):',
     '',
     '```json',
     '{',
@@ -627,6 +633,7 @@ export function buildSingleFoodGeminiPrompt(params: {
     '    "vitaminDMcg": 1.95,',
     '    "vitaminB12Mcg": 0.75',
     '  },',
+    '  "assumptions": ["Any source discrepancy or fallback assumption"],',
     '  "citations": ["https://..."]',
     '}',
     '```',
