@@ -368,6 +368,14 @@ export function ScaleSessionView({
         details: preFood ? scaleDetails(preFood.details, factor) : undefined,
       };
       setDeltas((prev) => [...prev, newEvent]);
+      if (preFood) {
+        autoAssignFoodRef.current = null;
+        setAutoAssignFood(null);
+        void markFoodItemUsed(preFood, emitted.consumedGrams);
+        setStatusNotice(
+          `Locked ${emitted.consumedGrams}g "${preFood.name.split(',')[0]}" — Next Lock cleared.`,
+        );
+      }
     }
   };
 
@@ -625,7 +633,7 @@ export function ScaleSessionView({
               label:
                 customLabel ??
                 (kind === 'container'
-                  ? `Base / Bowl (${d.consumedGrams}g)`
+                  ? `Base / Packaging (${d.consumedGrams}g)`
                   : kind === 'packaging'
                     ? `Packaging / Wrapper (${d.consumedGrams}g)`
                     : 'Discarded'),
@@ -1208,6 +1216,10 @@ export function ScaleSessionView({
     setDeltas((prev) => [...prev, newEvent]);
     if (food) {
       void markFoodItemUsed(food, cleanG);
+      if (autoAssignFoodRef.current?.id === food.id) {
+        autoAssignFoodRef.current = null;
+        setAutoAssignFood(null);
+      }
     }
     setShowAddRungForm(false);
     setStatusNotice(
@@ -1285,6 +1297,8 @@ export function ScaleSessionView({
     setEngineStates((prev) => ({ ...prev, [activeScaleId]: 'IDLE' }));
     setSettleProgressByScale((prev) => ({ ...prev, [activeScaleId]: 0 }));
     if (preFood) {
+      autoAssignFoodRef.current = null;
+      setAutoAssignFood(null);
       void markFoodItemUsed(preFood, manualLockGrams);
     }
     setStatusNotice(
@@ -2274,15 +2288,7 @@ export function ScaleSessionView({
                           >
                             {matchedPreset
                               ? `Use "${matchedPreset.name}" (0 kcal)`
-                              : 'Base / Bowl (0 kcal)'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => markDeltaKind(d.id, 'packaging')}
-                            className="glass-btn rounded-xl px-3 py-2 text-xs"
-                            style={{ color: 'var(--glass-muted)' }}
-                          >
-                            Packaging (0 kcal)
+                              : 'Base / Packaging (0 kcal)'}
                           </button>
                           {d.kind === 'container' && (
                             <button
@@ -2516,24 +2522,14 @@ export function ScaleSessionView({
               {autoAssignFood === null && <Check className="h-4 w-4" />}
             </button>
           ) : floatingPicker.mode === 'delta' ? (
-            <div className="grid shrink-0 grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => markDeltaKind(floatingPicker.deltaId, 'container')}
-                className="glass-btn flex items-center justify-center rounded-xl px-3 py-2.5 text-xs font-medium"
-                style={{ color: 'var(--glass-muted)' }}
-              >
-                Base / Bowl (0 kcal)
-              </button>
-              <button
-                type="button"
-                onClick={() => markDeltaKind(floatingPicker.deltaId, 'packaging')}
-                className="glass-btn flex items-center justify-center rounded-xl px-3 py-2.5 text-xs font-medium"
-                style={{ color: 'var(--glass-muted)' }}
-              >
-                Packaging (0 kcal)
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => markDeltaKind(floatingPicker.deltaId, 'container')}
+              className="glass-btn flex shrink-0 w-full items-center justify-center rounded-xl px-3 py-2.5 text-xs font-medium"
+              style={{ color: 'var(--glass-muted)' }}
+            >
+              Base / Packaging (0 kcal)
+            </button>
           ) : null}
 
           <FoodPicker

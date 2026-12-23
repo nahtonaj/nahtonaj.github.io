@@ -161,6 +161,7 @@ export function SwipeSheet({ title, subtitle, onClose, children }: SwipeSheetPro
 
   return (
     <div
+      data-no-page-swipe="true"
       className="fixed inset-0 z-50 flex items-end justify-center transition-colors"
       style={{
         backgroundColor: `rgba(0, 0, 0, ${backdropAlpha.toFixed(3)})`,

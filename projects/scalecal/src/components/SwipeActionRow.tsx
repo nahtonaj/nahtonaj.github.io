@@ -101,6 +101,7 @@ export function SwipeActionRow({
   return (
     <div
       data-testid={testId}
+      data-no-page-swipe="true"
       className="relative overflow-hidden rounded-[16px] select-none touch-pan-y"
     >
       {/* Revealed swipe action background */}

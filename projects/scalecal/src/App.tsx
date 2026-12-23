@@ -41,7 +41,20 @@ export interface AppToastState {
 export type AppNotifyFn = (kind: AppToastKind, title: string, detail?: string) => void;
 
 type AppTab = 'scale' | 'data' | 'gemini' | 'tools';
+const TAB_ORDER: readonly AppTab[] = ['scale', 'data', 'gemini', 'tools'];
 type GlassTheme = 'obsidian' | 'quartz';
+
+function hasHorizontalScrollableAncestor(el: HTMLElement | null, stopAt: HTMLElement | null): boolean {
+  let curr = el;
+  while (curr && curr !== stopAt) {
+    if (curr.scrollWidth > curr.clientWidth + 4) {
+      const overflowX = window.getComputedStyle(curr).overflowX;
+      if (overflowX === 'auto' || overflowX === 'scroll') return true;
+    }
+    curr = curr.parentElement;
+  }
+  return false;
+}
 
 const THEME_STORAGE_KEY = 'scalecal_glass_theme';
 
@@ -78,6 +91,98 @@ export function App() {
   const [toast, setToast] = useState<AppToastState | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoConnectCleanupRef = useRef<(() => void) | null>(null);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [isPageSwiping, setIsPageSwiping] = useState(false);
+  const pageSwipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    locked: boolean;
+    aborted: boolean;
+  } | null>(null);
+
+  const handleMainPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (
+      target.closest(
+        'input, textarea, select, [contenteditable="true"], [role="slider"], [role="dialog"], .fixed.inset-0, [data-no-page-swipe]',
+      )
+    ) {
+      return;
+    }
+    if (hasHorizontalScrollableAncestor(target, e.currentTarget)) return;
+    pageSwipeRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      locked: false,
+      aborted: false,
+    };
+  }, []);
+
+  const handleMainPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const st = pageSwipeRef.current;
+      if (!st || st.pointerId !== e.pointerId || st.aborted) return;
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      if (!st.locked) {
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+          st.aborted = true;
+          return;
+        }
+        if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          st.locked = true;
+          setIsPageSwiping(true);
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore synthetic pointer capture errors
+          }
+        } else {
+          return;
+        }
+      }
+      const idx = TAB_ORDER.indexOf(tab);
+      const atStart = idx === 0 && dx > 0;
+      const atEnd = idx === TAB_ORDER.length - 1 && dx < 0;
+      const resist = atStart || atEnd ? 0.18 : 0.35;
+      setSwipeOffsetX(Math.max(-96, Math.min(96, dx * resist)));
+    },
+    [tab],
+  );
+
+  const finishPageSwipe = useCallback(
+    (e: React.PointerEvent<HTMLElement>, cancelled = false) => {
+      const st = pageSwipeRef.current;
+      if (!st || st.pointerId !== e.pointerId) return;
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      const wasLocked = st.locked;
+      pageSwipeRef.current = null;
+      setIsPageSwiping(false);
+      setSwipeOffsetX(0);
+
+      if (cancelled || !wasLocked) return;
+      if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        setTab((curr) => {
+          const idx = TAB_ORDER.indexOf(curr);
+          if (dx < 0 && idx < TAB_ORDER.length - 1) return TAB_ORDER[idx + 1];
+          if (dx > 0 && idx > 0) return TAB_ORDER[idx - 1];
+          return curr;
+        });
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    pageSwipeRef.current = null;
+    setIsPageSwiping(false);
+    setSwipeOffsetX(0);
+  }, [tab]);
   const autoConnectRunIdRef = useRef(0);
   const lastAutoNudgeMsRef = useRef(0);
 
@@ -557,7 +662,22 @@ export function App() {
         )}
 
         {/* Main Content (locked to viewport, zero outer scroll; keep ScaleSessionView mounted so tab switching never clears active weighing state) */}
-        <main className="flex flex-1 min-h-0 flex-col overflow-hidden px-3 py-1.5">
+        <main
+          className="flex flex-1 min-h-0 flex-col overflow-hidden px-3 py-1.5 touch-pan-y"
+          data-testid="main-swipe-area"
+          onPointerDown={handleMainPointerDown}
+          onPointerMove={handleMainPointerMove}
+          onPointerUp={(e) => finishPageSwipe(e, false)}
+          onPointerCancel={(e) => finishPageSwipe(e, true)}
+          style={
+            swipeOffsetX !== 0 || isPageSwiping
+              ? {
+                  transform: `translateX(${swipeOffsetX}px)`,
+                  transition: isPageSwiping ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }
+              : undefined
+          }
+        >
           <div
             className={
               tab === 'scale'

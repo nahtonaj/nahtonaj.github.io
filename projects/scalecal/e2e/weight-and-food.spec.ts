@@ -604,4 +604,62 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await expect(page.getByText(/Scrambled Eggs — 2 large eggs/)).toBeVisible();
     await expect(page.getByText(/Orange Juice — 1 cup/)).toBeVisible();
   });
+
+  test('supports horizontal swipe gesture navigation between pages without hijacking meal row swipes', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    const swipeMain = async (direction: 'left' | 'right') => {
+      const box = await page.getByTestId('main-swipe-area').boundingBox();
+      expect(box).not.toBeNull();
+      const y = box!.y + 90;
+      const startX = direction === 'left' ? box!.x + box!.width * 0.78 : box!.x + box!.width * 0.22;
+      const endX = direction === 'left' ? box!.x + box!.width * 0.2 : box!.x + box!.width * 0.8;
+      await page.mouse.move(startX, y);
+      await page.mouse.down();
+      await page.mouse.move((startX + endX) / 2, y, { steps: 4 });
+      await page.mouse.move(endX, y, { steps: 4 });
+      await page.mouse.up();
+    };
+
+    // Scale -> Data -> AI -> Settings
+    await swipeMain('left');
+    await expect(page.getByRole('button', { name: 'Trends', exact: true })).toBeVisible();
+
+    await swipeMain('left');
+    await expect(page.getByText('Create Meal with AI')).toBeVisible();
+
+    await swipeMain('left');
+    await expect(page.getByRole('heading', { name: 'Scale Auto-Lock Delay' })).toBeVisible();
+
+    // Swiping left again at the end stays on Settings
+    await swipeMain('left');
+    await expect(page.getByRole('heading', { name: 'Scale Auto-Lock Delay' })).toBeVisible();
+
+    // Swipe back right: Settings -> AI -> Data -> Scale
+    await swipeMain('right');
+    await expect(page.getByText('Create Meal with AI')).toBeVisible();
+    await swipeMain('right');
+    await expect(page.getByRole('button', { name: 'Trends', exact: true })).toBeVisible();
+    await swipeMain('right');
+    await expect(page.getByText("Today's Meals (0)")).toBeVisible();
+
+    // Log a meal, then swipe horizontally on the meal row -> opens MealEditorModal without switching to Data tab
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await page.getByRole('button', { name: /Banana/i }).first().click();
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+
+    const mealBox = await page.locator('[data-testid^="meal-row-"]').first().boundingBox();
+    expect(mealBox).not.toBeNull();
+    const my = mealBox!.y + mealBox!.height / 2;
+    await page.mouse.move(mealBox!.x + mealBox!.width * 0.75, my);
+    await page.mouse.down();
+    await page.mouse.move(mealBox!.x + mealBox!.width * 0.25, my, { steps: 6 });
+    await page.mouse.up();
+
+    // Should open editor modal and still be on Scale tab (NOT Data tab)
+    await expect(page.getByRole('heading', { name: 'Edit Logged Meal' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Trends', exact: true })).toHaveCount(0);
+  });
 });

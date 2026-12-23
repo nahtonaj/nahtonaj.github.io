@@ -147,7 +147,7 @@ export function StepLadder({
           className={`flex ${compact ? 'h-11' : 'h-16'} items-center justify-center px-3 text-center text-xs`}
           style={{ color: 'var(--glass-muted)' }}
         >
-          Place anything on the scale — pick Food, Base, or Packaging per rung, or tap Tare.
+          Place anything on the scale — pick Food or Base / Packaging per rung, or tap Tare.
         </div>
       </div>
     );

@@ -45,14 +45,14 @@ test.describe('Scale Mode: Macro Remainders, Configurable 30s Auto-Lock, Non-Cle
     await expect(page.getByRole('button', { name: /Rungs \(1\)/ })).toBeVisible();
     await expect(page.locator('[data-testid^="primary-rung-row-"]').first()).toContainText('+200g');
 
-    // User can pick Base/Bowl or Packaging or Food per rung
+    // User can pick single merged Base / Packaging or Food per rung
     await page.getByRole('button', { name: /Rungs \(1\)/ }).click();
     await page.locator('[data-testid^="rung-row-"]').first().click();
-    await expect(page.getByRole('button', { name: 'Base / Bowl (0 kcal)' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Packaging (0 kcal)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Base / Packaging (0 kcal)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Packaging (0 kcal)', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Assign Food' })).toBeVisible();
-    await page.getByRole('button', { name: 'Base / Bowl (0 kcal)' }).click();
-    await expect(page.locator('[data-testid^="rung-row-"]').first()).toContainText('Base / Bowl (200g)');
+    await page.getByRole('button', { name: 'Base / Packaging (0 kcal)' }).click();
+    await expect(page.locator('[data-testid^="rung-row-"]').first()).toContainText('Base / Packaging (200g)');
     await page.getByRole('button', { name: 'Close Scale Rungs (1)' }).click();
 
     // Default 30s auto-lock: +100g pour (300g) shows countdown without premature auto-lock
@@ -158,10 +158,12 @@ test.describe('Scale Mode: Macro Remainders, Configurable 30s Auto-Lock, Non-Cle
     ).toBe(true);
     expect(tareEvents.some((w) => w.bytes[4] === 0xc2)).toBe(false);
 
-    // Clear Next Lock Food so independent post-tare measurement can lock unassigned or new food
-    await page.getByTitle('Reset to Ask After Lock').click();
+    // Next Lock Food auto-clears after weighing a food on a rung (no manual X click needed!)
+    await expect(page.getByRole('button', { name: /Next Lock Food/i })).toBeVisible();
+    await expect(page.getByTitle('Reset to Ask After Lock')).toHaveCount(0);
     await scale.emitPlateau(90, 12, 110);
     await expect(page.getByRole('button', { name: /Rungs \(2\)/ })).toBeVisible();
+    await expect(page.locator('[data-testid^="primary-rung-row-"]').nth(1)).toContainText('Added +90g');
 
     // Hardware manual tare clears unassigned initial bowl cleanly
     await page.getByRole('button', { name: 'Reset scale session' }).click();
@@ -200,7 +202,7 @@ test.describe('Scale Mode: Macro Remainders, Configurable 30s Auto-Lock, Non-Cle
     await expect(page.getByRole('button', { name: 'Assign Food' })).toHaveCount(0);
 
     await page.locator('[data-testid^="rung-row-"]').nth(0).click();
-    await page.getByRole('button', { name: 'Base / Bowl (0 kcal)' }).click();
+    await page.getByRole('button', { name: 'Base / Packaging (0 kcal)' }).click();
 
     await page.locator('[data-testid^="rung-row-"]').nth(1).click();
     await page.getByRole('button', { name: 'Assign Food' }).first().click();
