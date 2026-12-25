@@ -767,7 +767,7 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await page.getByRole('button', { name: 'Meal', exact: true }).click();
     await page.locator('input[placeholder*="Meal name"]').fill('Prep Chili');
     await page.getByRole('button', { name: 'Save Changes' }).click();
-    await expect(page.getByText('Prep Chili')).toBeVisible();
+    await expect(page.getByText('Prep Chili', { exact: true })).toBeVisible();
 
     // 3) Update Daily Calorie Goal to 2500 and add custom container ("Glass Meal Box", 310g)
     await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
@@ -780,11 +780,6 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await page.locator('input[placeholder="grams"]').fill('310');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(page.getByText('Glass Meal Box')).toBeVisible();
-
-    // Confirm Backup & Restore panel is visible in Settings -> Data too
-    await page.getByRole('button', { name: 'Data', exact: true }).first().click();
-    await expect(page.getByText('Export Backup')).toBeVisible();
-    await expect(page.getByText('Import / Restore Data')).toBeVisible();
 
     // 4) Export Full JSON from Data -> Backup and verify complete backup contents
     await page.getByRole('navigation').getByRole('button', { name: 'Data', exact: true }).click();
@@ -845,7 +840,7 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     // Confirm everything restored cleanly
     await expect(page.getByRole('button', { name: /Meals \(1\)/ })).toBeVisible();
     await page.getByRole('button', { name: /Meals \(1\)/ }).click();
-    await expect(page.getByText('Prep Chili')).toBeVisible();
+    await expect(page.getByText('Prep Chili', { exact: true })).toBeVisible();
 
     await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.locator('input[placeholder="2500"]')).toHaveValue('2500');

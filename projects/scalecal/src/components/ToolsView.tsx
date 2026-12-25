@@ -36,15 +36,12 @@ import {
 import { detectHealthBridgeMode, flushHealthSyncOutbox } from '../services/healthConnectBridge';
 import { getStoredUsdaApiKey, setStoredUsdaApiKey } from '../services/nutritionLookup';
 import { checkForAppUpdate, getAppBuildTime } from '../services/pwaAutoUpdate';
-import type { AppNotifyFn } from '../App';
-import { BackupRestorePanel } from './BackupRestorePanel';
 
 interface ToolsViewProps {
   glassTheme: 'obsidian' | 'quartz';
   onSetTheme: (theme: 'obsidian' | 'quartz') => void;
   activeBleDriver?: WebBleEsn00Driver | null;
   onRetryAutoConnect?: () => void;
-  onNotify?: AppNotifyFn;
 }
 
 export function ToolsView({
@@ -52,7 +49,6 @@ export function ToolsView({
   onSetTheme,
   activeBleDriver = null,
   onRetryAutoConnect,
-  onNotify,
 }: ToolsViewProps) {
   const goals = useLiveQuery(() => db.dailyGoals.get('default'), []) ?? DEFAULT_GOALS;
   const containers = useLiveQuery(() => db.containers.toArray(), []) ?? [];
@@ -910,10 +906,9 @@ export function ToolsView({
       </section>
       )}
 
-      {/* Data: Full Backup/Restore + Health Connect TWA Outbox + Nutrition DB Cache */}
+      {/* Data: Health Connect TWA Outbox + Nutrition DB Cache */}
       {section === 'data' && (
         <div className="flex flex-1 min-h-0 flex-col gap-2.5 overflow-y-auto">
-          <BackupRestorePanel compact onNotify={onNotify} />
           <section className="glass-pane space-y-2.5 rounded-[16px] p-3.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
