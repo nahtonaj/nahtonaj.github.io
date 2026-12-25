@@ -2,6 +2,9 @@ import Dexie, { type EntityTable } from 'dexie';
 import { getBarcodeVariants, normalizeBarcode } from '../domain/barcode';
 import { checkMacroConsistency, repairPer100Macros } from '../domain/macroRepair';
 import { isVirtualSavedMealFoodId } from '../domain/savedMealPortion';
+import { getStoredMealTimeWindows, setStoredMealTimeWindows } from '../domain/mealTimeWindows';
+import { getStoredAutoLockMs, setStoredAutoLockMs } from '../domain/scaleSettings';
+import type { ScaleCalBackupPayload, ScaleCalBackupSettings } from '../domain/vesyncImport';
 import type {
   ContainerPreset,
   DailyGoals,
@@ -508,6 +511,132 @@ export async function importMealEntries(entries: MealEntry[]): Promise<number> {
   await db.mealEntries.bulkPut(entries);
   notifyDbMutated();
   return entries.length;
+}
+
+export type BackupImportMode = 'merge' | 'replace';
+
+export interface ImportScaleCalSummary {
+  mealEntries: number;
+  savedMeals: number;
+  foodItems: number;
+  containers: number;
+  goalsRestored: boolean;
+  settingsRestored: boolean;
+}
+
+export async function exportFullBackup(): Promise<ScaleCalBackupPayload> {
+  await ensureDbOpen();
+  const [mealEntries, savedMeals, foodItems, containers, dailyGoals] = await Promise.all([
+    db.mealEntries.toArray(),
+    db.savedMeals.toArray(),
+    db.foodItems.toArray(),
+    db.containers.toArray(),
+    db.dailyGoals.get('default'),
+  ]);
+  return {
+    app: 'scalecal',
+    schemaVersion: 2,
+    exportedAt: new Date().toISOString(),
+    mealEntries,
+    savedMeals,
+    foodItems,
+    containers,
+    dailyGoals: dailyGoals ?? DEFAULT_GOALS,
+    settings: {
+      autoLockMs: getStoredAutoLockMs(),
+      mealTimeWindows: getStoredMealTimeWindows(),
+    },
+  };
+}
+
+export async function importScaleCalData(
+  input: {
+    entries: MealEntry[];
+    savedMeals: SavedMeal[];
+    foodItems: FoodItem[];
+    containers?: ContainerPreset[];
+    dailyGoals?: DailyGoals;
+    settings?: ScaleCalBackupSettings;
+    isScaleCalBackup?: boolean;
+  },
+  mode: BackupImportMode = 'merge',
+): Promise<ImportScaleCalSummary> {
+  await ensureDbOpen();
+  const normalizedFoods = input.foodItems.map((f) => ({
+    ...f,
+    barcode: normalizeBarcode(f.barcode),
+  }));
+  const incomingContainers = input.containers ?? [];
+
+  await db.transaction(
+    'rw',
+    [db.mealEntries, db.savedMeals, db.foodItems, db.containers, db.dailyGoals],
+    async () => {
+      if (mode === 'replace' && input.isScaleCalBackup) {
+        await db.mealEntries.clear();
+        await db.savedMeals.clear();
+        await db.foodItems.clear();
+        await db.containers.clear();
+
+        if (normalizedFoods.length > 0) {
+          await db.foodItems.bulkPut(normalizedFoods);
+        } else {
+          await db.foodItems.bulkPut(SEED_FOOD_ITEMS);
+        }
+        if (incomingContainers.length > 0) {
+          await db.containers.bulkPut(incomingContainers);
+        } else {
+          await db.containers.bulkPut(SEED_CONTAINERS);
+        }
+        if (input.entries.length > 0) {
+          await db.mealEntries.bulkPut(input.entries);
+        }
+        if (input.savedMeals.length > 0) {
+          await db.savedMeals.bulkPut(input.savedMeals);
+        }
+        if (input.dailyGoals) {
+          await db.dailyGoals.put({ ...input.dailyGoals, id: 'default' });
+        }
+      } else {
+        if (input.entries.length > 0) {
+          await db.mealEntries.bulkPut(input.entries);
+        }
+        if (input.savedMeals.length > 0) {
+          await db.savedMeals.bulkPut(input.savedMeals);
+        }
+        if (normalizedFoods.length > 0) {
+          await db.foodItems.bulkPut(normalizedFoods);
+        }
+        if (incomingContainers.length > 0) {
+          await db.containers.bulkPut(incomingContainers);
+        }
+        if (input.dailyGoals) {
+          await db.dailyGoals.put({ ...input.dailyGoals, id: 'default' });
+        }
+      }
+    },
+  );
+
+  let settingsRestored = false;
+  if (input.settings?.autoLockMs !== undefined) {
+    setStoredAutoLockMs(input.settings.autoLockMs);
+    settingsRestored = true;
+  }
+  if (input.settings?.mealTimeWindows !== undefined) {
+    setStoredMealTimeWindows(input.settings.mealTimeWindows);
+    settingsRestored = true;
+  }
+
+  notifyDbMutated();
+
+  return {
+    mealEntries: input.entries.length,
+    savedMeals: input.savedMeals.length,
+    foodItems: normalizedFoods.length,
+    containers: incomingContainers.length,
+    goalsRestored: Boolean(input.dailyGoals),
+    settingsRestored,
+  };
 }
 
 export async function findLocalFoodByBarcode(barcode: string): Promise<FoodItem | undefined> {

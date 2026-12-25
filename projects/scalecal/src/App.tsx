@@ -739,6 +739,7 @@ export function App() {
               onSetTheme={setGlassTheme}
               activeBleDriver={activeBleDriver}
               onRetryAutoConnect={() => startOrNudgeAutoReconnect(true)}
+              onNotify={showToast}
             />
           )}
         </main>

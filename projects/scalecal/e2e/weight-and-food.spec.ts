@@ -738,4 +738,121 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     expect(aiLogBox).not.toBeNull();
     expect(aiLogBox!.y + aiLogBox!.height).toBeLessThanOrEqual(navBox!.y + 1);
   });
+
+  test('exports and restores full backup including meals, saved meals, foods, containers, goals & settings', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    // 1) Create a custom food with barcode via Data -> Foods -> Food
+    await page.getByRole('navigation').getByRole('button', { name: 'Data', exact: true }).click();
+    await page.getByRole('button', { name: /Foods \(/ }).click();
+    await page.getByRole('button', { name: 'Food', exact: true }).click();
+    await page.locator('input[placeholder="Food name"]').fill('My Whey Isolate');
+    await page.locator('input[placeholder="Barcode"]').fill('088877766655');
+    await page.locator('input[placeholder="0"]').first().fill('380');
+    await page.getByRole('button', { name: 'Save Food' }).click();
+    await expect(page.getByText('My Whey Isolate')).toBeVisible();
+
+    // Log the custom food via Scale -> Weight + Food
+    await page.getByRole('navigation').getByRole('button', { name: 'Scale', exact: true }).click();
+    await page.getByRole('button', { name: 'Weight + Food' }).click();
+    await page.locator('input[placeholder*="Search all DBs"]').fill('My Whey Isolate');
+    await page.getByRole('button', { name: /My Whey Isolate/i }).first().click();
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+
+    // 2) Create a Saved Meal ("Prep Chili") via Data -> Meals -> Meal
+    await page.getByRole('navigation').getByRole('button', { name: 'Data', exact: true }).click();
+    await page.getByRole('button', { name: /Meals \(0\)/ }).click();
+    await page.getByRole('button', { name: 'Meal', exact: true }).click();
+    await page.locator('input[placeholder*="Meal name"]').fill('Prep Chili');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.getByText('Prep Chili')).toBeVisible();
+
+    // 3) Update Daily Calorie Goal to 2500 and add custom container ("Glass Meal Box", 310g)
+    await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
+    const calInput = page.locator('input[placeholder="2200"]');
+    await calInput.fill('2500');
+    await page.getByRole('button', { name: 'Save Targets' }).click();
+
+    await page.getByRole('button', { name: 'Bowls', exact: true }).click();
+    await page.locator('input[placeholder*="Container name"]').fill('Glass Meal Box');
+    await page.locator('input[placeholder="grams"]').fill('310');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('Glass Meal Box')).toBeVisible();
+
+    // Confirm Backup & Restore panel is visible in Settings -> Data too
+    await page.getByRole('button', { name: 'Data', exact: true }).first().click();
+    await expect(page.getByText('Export Backup')).toBeVisible();
+    await expect(page.getByText('Import / Restore Data')).toBeVisible();
+
+    // 4) Export Full JSON from Data -> Backup and verify complete backup contents
+    await page.getByRole('navigation').getByRole('button', { name: 'Data', exact: true }).click();
+    await page.getByRole('button', { name: 'Backup', exact: true }).click();
+    await expect(page.getByText(/1 meals · 1 saved meals/)).toBeVisible();
+
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export Full JSON' }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^scalecal-backup-.*\.json$/);
+    const stream = await download.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.from(chunk));
+    }
+    const backupJson = Buffer.concat(chunks).toString('utf-8');
+    const parsed = JSON.parse(backupJson) as {
+      app: string;
+      schemaVersion: number;
+      mealEntries: Array<{ title: string }>;
+      savedMeals: Array<{ name: string }>;
+      foodItems: Array<{ name: string; barcode?: string }>;
+      containers: Array<{ name: string; tareGrams: number }>;
+      dailyGoals: { calories: number };
+      settings: { autoLockMs: number };
+    };
+    expect(parsed.app).toBe('scalecal');
+    expect(parsed.schemaVersion).toBe(2);
+    expect(parsed.mealEntries.some((m) => m.title === 'My Whey Isolate')).toBe(true);
+    expect(parsed.savedMeals.some((m) => m.name === 'Prep Chili')).toBe(true);
+    expect(
+      parsed.foodItems.some((f) => f.name === 'My Whey Isolate' && f.barcode === '088877766655'),
+    ).toBe(true);
+    expect(
+      parsed.containers.some((c) => c.name === 'Glass Meal Box' && c.tareGrams === 310),
+    ).toBe(true);
+    expect(parsed.dailyGoals.calories).toBe(2500);
+    expect(parsed.settings.autoLockMs).toBeGreaterThan(0);
+
+    // 5) Mutate local state (change goal to 1900 & delete Prep Chili), then Replace All restore
+    await page.getByRole('button', { name: /Meals \(1\)/ }).click();
+    await page.getByTitle('Delete saved meal').first().click();
+    await expect(page.getByRole('button', { name: /Meals \(0\)/ })).toBeVisible();
+
+    await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.locator('input[placeholder="2500"]').fill('1900');
+    await page.getByRole('button', { name: 'Save Targets' }).click();
+
+    await page.getByRole('navigation').getByRole('button', { name: 'Data', exact: true }).click();
+    await page.getByRole('button', { name: 'Backup', exact: true }).click();
+    await page
+      .locator('textarea[placeholder*="Paste ScaleCal backup JSON"]')
+      .fill(backupJson);
+    await expect(page.getByText('ScaleCal JSON Backup')).toBeVisible();
+    await page.getByRole('button', { name: 'Replace All' }).click();
+    await page.getByRole('button', { name: 'Import Now' }).click();
+
+    // Confirm everything restored cleanly
+    await expect(page.getByRole('button', { name: /Meals \(1\)/ })).toBeVisible();
+    await page.getByRole('button', { name: /Meals \(1\)/ }).click();
+    await expect(page.getByText('Prep Chili')).toBeVisible();
+
+    await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.locator('input[placeholder="2500"]')).toHaveValue('2500');
+    await page.getByRole('button', { name: 'Bowls', exact: true }).click();
+    await expect(page.getByText('Glass Meal Box')).toBeVisible();
+
+    await page.getByRole('navigation').getByRole('button', { name: 'Scale', exact: true }).click();
+    await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+  });
 });

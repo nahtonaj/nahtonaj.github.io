@@ -87,4 +87,121 @@ describe('vesyncImport', () => {
     const res = parseNutritionImport('just one header line');
     expect(res.ok).toBe(false);
   });
+
+  it('parses full ScaleCal v2 backup including foods, saved meals, containers, goals, and settings', () => {
+    const backup = JSON.stringify({
+      app: 'scalecal',
+      schemaVersion: 2,
+      exportedAt: '2026-12-25T12:00:00.000Z',
+      mealEntries: [
+        {
+          id: 'e1',
+          version: 1,
+          dateKey: '2026-12-25',
+          eatenAt: 1735128000000,
+          mealType: 'lunch',
+          title: 'Chicken Bowl',
+          sourceType: 'manual',
+          totalKcal: 500,
+          proteinG: 45,
+          carbsG: 50,
+          fatG: 12,
+          components: [],
+        },
+      ],
+      savedMeals: [
+        {
+          id: 'sm1',
+          name: 'Prep Chili',
+          defaultMealType: 'dinner',
+          sourceType: 'custom',
+          totalKcal: 1200,
+          proteinG: 96,
+          carbsG: 110,
+          fatG: 36,
+          components: [],
+          defaultServings: 4,
+        },
+      ],
+      foodItems: [
+        {
+          id: 'f1',
+          name: 'My Whey Isolate',
+          barcode: '0 123-456-789012',
+          category: 'Supplements',
+          kcalPer100g: 380,
+          protein100g: 85,
+          carbs100g: 5,
+          fat100g: 2,
+          servingGrams: 30,
+          servingLabel: '1 scoop (30g)',
+          source: 'custom',
+        },
+      ],
+      containers: [
+        {
+          id: 'c1',
+          name: 'Glass Meal Box',
+          tareGrams: 310,
+          toleranceGrams: 4,
+          lastUsedAt: 1735128000000,
+        },
+      ],
+      dailyGoals: {
+        id: 'default',
+        calories: 2500,
+        proteinG: 185,
+        carbsG: 260,
+        fatG: 75,
+      },
+      settings: {
+        autoLockMs: 999999,
+        mealTimeWindows: {
+          breakfastStart: 5,
+          lunchStart: 11,
+          dinnerStart: 17,
+          dinnerEnd: 22,
+        },
+      },
+    });
+
+    const res = parseNutritionImport(backup);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.isScaleCalBackup).toBe(true);
+      expect(res.formatLabel).toBe('ScaleCal JSON Backup');
+      expect(res.entries).toHaveLength(1);
+      expect(res.savedMeals).toHaveLength(1);
+      expect(res.savedMeals[0].name).toBe('Prep Chili');
+      expect(res.foodItems).toHaveLength(1);
+      expect(res.foodItems[0].barcode).toBe('0123456789012');
+      expect(res.containers).toHaveLength(1);
+      expect(res.containers[0].name).toBe('Glass Meal Box');
+      expect(res.dailyGoals?.calories).toBe(2500);
+      expect(res.settings?.autoLockMs).toBe(120_000);
+      expect(res.settings?.mealTimeWindows?.dinnerStart).toBe(17);
+      expect(res.skippedRows).toBe(0);
+    }
+  });
+
+  it('skips malformed rows inside a ScaleCal backup without failing valid records', () => {
+    const backup = JSON.stringify({
+      app: 'scalecal',
+      mealEntries: [{ id: 'bad' }],
+      savedMeals: [null, { id: 'sm1', name: 'Valid Meal', totalKcal: 300, proteinG: 20, carbsG: 30, fatG: 10 }],
+      foodItems: [{ id: '', name: 'No ID', kcalPer100g: 100, protein100g: 1, carbs100g: 1, fat100g: 1 }],
+      containers: [{ id: 'c1', name: 'Bowl', tareGrams: -5 }],
+    });
+
+    const res = parseNutritionImport(backup);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.isScaleCalBackup).toBe(true);
+      expect(res.entries).toHaveLength(0);
+      expect(res.savedMeals).toHaveLength(1);
+      expect(res.foodItems).toHaveLength(0);
+      expect(res.containers).toHaveLength(0);
+      expect(res.skippedRows).toBe(4);
+    }
+  });
 });

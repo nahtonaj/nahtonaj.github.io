@@ -5,7 +5,6 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
-  Download,
   Loader2,
   Pencil,
   Plus,
@@ -13,7 +12,6 @@ import {
   Search,
   Sparkles,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -24,7 +22,6 @@ import {
   deleteMealEntry,
   deleteSavedMeal,
   getLocalDateKey,
-  importMealEntries,
   logMealEntry,
   markFoodItemUsed,
   mealEntryToSavedMeal,
@@ -48,10 +45,10 @@ import { scaleDetails } from '../domain/nutrients';
 import { getSavedMealYieldGrams, savedMealToFoodItem } from '../domain/savedMealPortion';
 import { formatFoodSummaryBasis, formatPortion, getFoodBaseUnit } from '../domain/units';
 import type { FoodItem, MealEntry, PortionUnit, SavedMeal } from '../domain/types';
-import { exportEntriesToCsv, parseNutritionImport } from '../domain/vesyncImport';
 import { useDbSyncRevision } from '../hooks/useDbSyncRevision';
 import type { AppNotifyFn } from '../App';
 import { lookupBarcodeOpenFoodFacts, searchRemoteFoodDatabases } from '../services/nutritionLookup';
+import { BackupRestorePanel } from './BackupRestorePanel';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { DetailedNutrientsPanel } from './DetailedNutrientsPanel';
 import { FoodEditorModal } from './FoodEditorModal';
@@ -110,7 +107,6 @@ export function DataView({
   const [missingFoodBarcode, setMissingFoodBarcode] = useState('');
   const [previewFood, setPreviewFood] = useState<FoodItem | null>(null);
 
-  const [importText, setImportText] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 
   const [editingEntry, setEditingEntry] = useState<MealEntry | null>(null);
@@ -302,67 +298,9 @@ export function DataView({
     }
   }
 
-  const parsedImport = useMemo(() => {
-    if (!importText.trim()) return null;
-    return parseNutritionImport(importText);
-  }, [importText]);
-
   async function handleSaveEntryAsMeal(entry: MealEntry) {
     await saveMealTemplate(mealEntryToSavedMeal(entry));
     showToast(`Saved "${entry.title}" to Saved Meals.`);
-  }
-
-  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    setImportText(text);
-    e.target.value = '';
-  }
-
-  async function handleCommitImport() {
-    if (!parsedImport || !parsedImport.ok) return;
-    const countEntries = await importMealEntries(parsedImport.entries);
-    if (parsedImport.savedMeals.length > 0) {
-      await db.savedMeals.bulkPut(parsedImport.savedMeals);
-    }
-    if (parsedImport.foodItems.length > 0) {
-      await db.foodItems.bulkPut(parsedImport.foodItems);
-    }
-    setImportText('');
-    setSubTab('trends');
-    showToast(
-      `Imported ${countEntries} meal(s), ${parsedImport.savedMeals.length} saved meal(s), ${parsedImport.foodItems.length} food(s).`,
-    );
-  }
-
-  function downloadFile(filename: string, mime: string, content: string) {
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  function handleExportCsv() {
-    const csv = exportEntriesToCsv(allEntries);
-    downloadFile(`scalecal-nutrition-${getLocalDateKey()}.csv`, 'text/csv', csv);
-  }
-
-  function handleExportJson() {
-    const payload = JSON.stringify(
-      {
-        exportedAt: new Date().toISOString(),
-        mealEntries: allEntries,
-        savedMeals,
-        foodItems: foodItems.filter((f) => f.source !== 'usda'),
-      },
-      null,
-      2,
-    );
-    downloadFile(`scalecal-backup-${getLocalDateKey()}.json`, 'application/json', payload);
   }
 
   // Chart dimensions & active metric scaling
@@ -428,7 +366,7 @@ export function DataView({
             ['trends', 'Trends'],
             ['meals', `Meals (${savedMeals.length})`],
             ['foods', `Foods (${foodItems.length})`],
-            ['import', 'Import'],
+            ['import', 'Backup'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -1372,103 +1310,12 @@ export function DataView({
         </div>
       )}
 
-      {/* VESYNC / HEALTH CONNECT / BACKUP IMPORT SUB-TAB */}
+      {/* BACKUP / EXPORT / IMPORT SUB-TAB */}
       {subTab === 'import' && (
-        <div className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden">
-          <div className="glass-pane shrink-0 space-y-1.5 rounded-[16px] p-3 text-xs">
-            <div className="font-semibold">Import from VeSync / Health Connect / Backup</div>
-            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--glass-muted)' }}>
-              VeSync has no direct CSV export or public API—sync VeSync to{' '}
-              <strong style={{ color: 'var(--glass-text)' }}>Android Health Connect</strong>, export
-              your nutrition CSV (via <em>Health Data Export</em> or <em>Health Sync</em>), and
-              upload or paste the CSV/JSON below.
-            </p>
-          </div>
-
-          <div className="glass-pane flex flex-1 min-h-0 flex-col gap-2 overflow-hidden rounded-[16px] p-3">
-            <div className="flex shrink-0 items-center justify-between gap-2">
-              <label className="glass-btn flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-medium">
-                <Upload className="h-4 w-4" style={{ color: 'var(--ring-pro)' }} />
-                Choose CSV / JSON File
-                <input
-                  type="file"
-                  accept=".csv,.json,.txt"
-                  onChange={handleFileSelect}
-                  className="hidden"
-                />
-              </label>
-              {importText && (
-                <button
-                  type="button"
-                  onClick={() => setImportText('')}
-                  className="text-xs"
-                  style={{ color: 'var(--glass-muted)' }}
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
-            <textarea
-              placeholder="Or paste VeSync / Health Connect CSV or ScaleCal JSON here..."
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              className="glass-input flex-1 min-h-0 w-full resize-none rounded-xl p-2.5 font-mono text-[11px]"
-            />
-
-            {parsedImport && !parsedImport.ok && (
-              <div className="shrink-0 rounded-xl border border-rose-500/30 bg-rose-500/10 p-2 text-xs text-rose-300">
-                {parsedImport.error}
-              </div>
-            )}
-
-            {parsedImport && parsedImport.ok && (
-              <div
-                className="flex shrink-0 items-center justify-between gap-2 rounded-xl p-2.5 text-xs"
-                style={{
-                  background: 'var(--glass-pill-bg)',
-                  border: '1px solid var(--glass-divider)',
-                }}
-              >
-                <div className="min-w-0">
-                  <div className="font-semibold" style={{ color: 'var(--ring-cal)' }}>
-                    {parsedImport.formatLabel}
-                  </div>
-                  <div className="text-[11px]" style={{ color: 'var(--glass-muted)' }}>
-                    {parsedImport.entries.length} meal(s), {parsedImport.savedMeals.length} saved,{' '}
-                    {parsedImport.foodItems.length} food(s) ready
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCommitImport}
-                  className="glass-cta shrink-0 rounded-xl px-4 py-2.5 text-xs font-semibold"
-                >
-                  Import Now
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="grid shrink-0 grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="glass-btn flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-medium"
-            >
-              <Download className="h-4 w-4" style={{ color: 'var(--ring-cal)' }} />
-              Export CSV ({allEntries.length})
-            </button>
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className="glass-btn flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-medium"
-            >
-              <Download className="h-4 w-4" style={{ color: 'var(--ring-pro)' }} />
-              Export Full JSON
-            </button>
-          </div>
-        </div>
+        <BackupRestorePanel
+          onNotify={onNotify}
+          onImported={() => setSubTab('trends')}
+        />
       )}
 
       {/* Floating Window-Average Micronutrients Modal */}

@@ -1,14 +1,46 @@
 import { getLocalDateKey } from '../data/db';
+import { normalizeBarcode } from './barcode';
+import { type MealTimeWindows, sanitizeMealTimeWindows } from './mealTimeWindows';
 import { hasAnyDetails } from './nutrients';
-import type { DetailedNutrients, FoodItem, MealEntry, MealType, SavedMeal } from './types';
+import { clampAutoLockMs } from './scaleSettings';
+import type {
+  ContainerPreset,
+  DailyGoals,
+  DetailedNutrients,
+  FoodItem,
+  MealEntry,
+  MealType,
+  SavedMeal,
+} from './types';
+
+export interface ScaleCalBackupSettings {
+  autoLockMs?: number;
+  mealTimeWindows?: MealTimeWindows;
+}
+
+export interface ScaleCalBackupPayload {
+  app: 'scalecal';
+  schemaVersion: 2;
+  exportedAt: string;
+  mealEntries: MealEntry[];
+  savedMeals: SavedMeal[];
+  foodItems: FoodItem[];
+  containers: ContainerPreset[];
+  dailyGoals?: DailyGoals;
+  settings?: ScaleCalBackupSettings;
+}
 
 export type ParseImportResult =
   | {
       ok: true;
+      isScaleCalBackup: boolean;
       formatLabel: string;
       entries: MealEntry[];
       savedMeals: SavedMeal[];
       foodItems: FoodItem[];
+      containers: ContainerPreset[];
+      dailyGoals?: DailyGoals;
+      settings?: ScaleCalBackupSettings;
       skippedRows: number;
     }
   | { ok: false; error: string };
@@ -248,6 +280,149 @@ function recordToMealEntry(
   };
 }
 
+function isNonEmptyString(val: unknown): val is string {
+  return typeof val === 'string' && val.trim().length > 0;
+}
+
+function isFiniteNonNeg(val: unknown): val is number {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0;
+}
+
+function sanitizeFoodItem(raw: unknown): FoodItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const f = raw as Record<string, unknown>;
+  if (
+    !isNonEmptyString(f.id) ||
+    !isNonEmptyString(f.name) ||
+    !isFiniteNonNeg(f.kcalPer100g) ||
+    !isFiniteNonNeg(f.protein100g) ||
+    !isFiniteNonNeg(f.carbs100g) ||
+    !isFiniteNonNeg(f.fat100g)
+  ) {
+    return null;
+  }
+  const barcode = typeof f.barcode === 'string' ? normalizeBarcode(f.barcode) : undefined;
+  return {
+    ...(f as unknown as FoodItem),
+    id: f.id.trim(),
+    name: f.name.trim(),
+    barcode,
+    category: isNonEmptyString(f.category) ? f.category.trim() : 'Custom',
+    source: isNonEmptyString(f.source) ? (f.source as FoodItem['source']) : 'custom',
+  };
+}
+
+function sanitizeSavedMeal(raw: unknown): SavedMeal | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  if (
+    !isNonEmptyString(m.id) ||
+    !isNonEmptyString(m.name) ||
+    !isFiniteNonNeg(m.totalKcal) ||
+    !isFiniteNonNeg(m.proteinG) ||
+    !isFiniteNonNeg(m.carbsG) ||
+    !isFiniteNonNeg(m.fatG)
+  ) {
+    return null;
+  }
+  const now = Date.now();
+  return {
+    ...(m as unknown as SavedMeal),
+    id: m.id.trim(),
+    name: m.name.trim(),
+    defaultMealType: isNonEmptyString(m.defaultMealType)
+      ? normalizeMealType(m.defaultMealType)
+      : 'snack',
+    sourceType: isNonEmptyString(m.sourceType)
+      ? (m.sourceType as SavedMeal['sourceType'])
+      : 'custom',
+    components: Array.isArray(m.components) ? m.components : [],
+    createdAt: isFiniteNonNeg(m.createdAt) ? m.createdAt : now,
+    updatedAt: isFiniteNonNeg(m.updatedAt) ? m.updatedAt : now,
+  };
+}
+
+function sanitizeMealEntry(raw: unknown): MealEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const e = raw as Record<string, unknown>;
+  if (
+    !isNonEmptyString(e.id) ||
+    !isNonEmptyString(e.dateKey) ||
+    !isNonEmptyString(e.title) ||
+    !isFiniteNonNeg(e.totalKcal) ||
+    !isFiniteNonNeg(e.proteinG) ||
+    !isFiniteNonNeg(e.carbsG) ||
+    !isFiniteNonNeg(e.fatG)
+  ) {
+    return null;
+  }
+  const { eatenAt: fallbackTs } = parseDateAndTs(e.dateKey);
+  return {
+    ...(e as unknown as MealEntry),
+    id: e.id.trim(),
+    version: isFiniteNonNeg(e.version) && e.version >= 1 ? Math.floor(e.version) : 1,
+    dateKey: e.dateKey.trim(),
+    eatenAt: isFiniteNonNeg(e.eatenAt) ? e.eatenAt : fallbackTs,
+    mealType: isNonEmptyString(e.mealType) ? normalizeMealType(e.mealType) : 'snack',
+    title: e.title.trim(),
+    sourceType: isNonEmptyString(e.sourceType)
+      ? (e.sourceType as MealEntry['sourceType'])
+      : 'manual',
+    components: Array.isArray(e.components) ? e.components : [],
+  };
+}
+
+function sanitizeContainer(raw: unknown): ContainerPreset | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  if (!isNonEmptyString(c.id) || !isNonEmptyString(c.name) || !isFiniteNonNeg(c.tareGrams)) {
+    return null;
+  }
+  return {
+    id: c.id.trim(),
+    name: c.name.trim(),
+    tareGrams: Math.round(c.tareGrams * 10) / 10,
+    toleranceGrams: isFiniteNonNeg(c.toleranceGrams) ? c.toleranceGrams : 3,
+    lastUsedAt: isFiniteNonNeg(c.lastUsedAt) ? c.lastUsedAt : 0,
+  };
+}
+
+function sanitizeDailyGoals(raw: unknown): DailyGoals | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const g = raw as Record<string, unknown>;
+  if (
+    !isFiniteNonNeg(g.calories) ||
+    g.calories <= 0 ||
+    !isFiniteNonNeg(g.proteinG) ||
+    !isFiniteNonNeg(g.carbsG) ||
+    !isFiniteNonNeg(g.fatG)
+  ) {
+    return undefined;
+  }
+  return {
+    id: 'default',
+    calories: Math.round(g.calories),
+    proteinG: Math.round(g.proteinG),
+    carbsG: Math.round(g.carbsG),
+    fatG: Math.round(g.fatG),
+  };
+}
+
+function sanitizeBackupSettings(raw: unknown): ScaleCalBackupSettings | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const s = raw as Record<string, unknown>;
+  const out: ScaleCalBackupSettings = {};
+  if (typeof s.autoLockMs === 'number' && Number.isFinite(s.autoLockMs)) {
+    out.autoLockMs = clampAutoLockMs(s.autoLockMs);
+  }
+  if (s.mealTimeWindows && typeof s.mealTimeWindows === 'object') {
+    out.mealTimeWindows = sanitizeMealTimeWindows(
+      s.mealTimeWindows as Partial<MealTimeWindows>,
+    );
+  }
+  return out.autoLockMs !== undefined || out.mealTimeWindows !== undefined ? out : undefined;
+}
+
 export function parseNutritionImport(rawText: string): ParseImportResult {
   const trimmed = rawText.trim();
   if (!trimmed) {
@@ -259,33 +434,75 @@ export function parseNutritionImport(rawText: string): ParseImportResult {
     try {
       const parsed = JSON.parse(trimmed) as unknown;
       if (parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
-        const obj = parsed as {
-          mealEntries?: MealEntry[];
-          savedMeals?: SavedMeal[];
-          foodItems?: FoodItem[];
-        };
-        if (
+        const obj = parsed as Record<string, unknown>;
+        const isBackupObj =
+          obj.app === 'scalecal' ||
           Array.isArray(obj.mealEntries) ||
           Array.isArray(obj.savedMeals) ||
-          Array.isArray(obj.foodItems)
-        ) {
+          Array.isArray(obj.foodItems) ||
+          Array.isArray(obj.containers) ||
+          (obj.dailyGoals !== undefined && typeof obj.dailyGoals === 'object') ||
+          (obj.settings !== undefined && typeof obj.settings === 'object');
+
+        if (isBackupObj) {
+          let skippedRows = 0;
+          const entries: MealEntry[] = [];
+          if (Array.isArray(obj.mealEntries)) {
+            for (const row of obj.mealEntries) {
+              const clean = sanitizeMealEntry(row);
+              if (clean) entries.push(clean);
+              else skippedRows++;
+            }
+          }
+          const savedMeals: SavedMeal[] = [];
+          if (Array.isArray(obj.savedMeals)) {
+            for (const row of obj.savedMeals) {
+              const clean = sanitizeSavedMeal(row);
+              if (clean) savedMeals.push(clean);
+              else skippedRows++;
+            }
+          }
+          const foodItems: FoodItem[] = [];
+          if (Array.isArray(obj.foodItems)) {
+            for (const row of obj.foodItems) {
+              const clean = sanitizeFoodItem(row);
+              if (clean) foodItems.push(clean);
+              else skippedRows++;
+            }
+          }
+          const containers: ContainerPreset[] = [];
+          if (Array.isArray(obj.containers)) {
+            for (const row of obj.containers) {
+              const clean = sanitizeContainer(row);
+              if (clean) containers.push(clean);
+              else skippedRows++;
+            }
+          }
+          const dailyGoals = sanitizeDailyGoals(obj.dailyGoals);
+          const settings = sanitizeBackupSettings(obj.settings);
           return {
             ok: true,
+            isScaleCalBackup: true,
             formatLabel: 'ScaleCal JSON Backup',
-            entries: Array.isArray(obj.mealEntries) ? obj.mealEntries : [],
-            savedMeals: Array.isArray(obj.savedMeals) ? obj.savedMeals : [],
-            foodItems: Array.isArray(obj.foodItems) ? obj.foodItems : [],
-            skippedRows: 0,
+            entries,
+            savedMeals,
+            foodItems,
+            containers,
+            dailyGoals,
+            settings,
+            skippedRows,
           };
         }
         const single = recordToMealEntry(parsed as Record<string, unknown>, 0);
         if (single) {
           return {
             ok: true,
+            isScaleCalBackup: false,
             formatLabel: 'JSON Nutrition Record',
             entries: [single],
             savedMeals: [],
             foodItems: [],
+            containers: [],
             skippedRows: 0,
           };
         }
@@ -308,10 +525,12 @@ export function parseNutritionImport(rawText: string): ParseImportResult {
         }
         return {
           ok: true,
+          isScaleCalBackup: false,
           formatLabel: 'Health Connect / Nutrition JSON',
           entries,
           savedMeals: [],
           foodItems: [],
+          containers: [],
           skippedRows: skipped,
         };
       }
@@ -359,10 +578,12 @@ export function parseNutritionImport(rawText: string): ParseImportResult {
 
   return {
     ok: true,
+    isScaleCalBackup: false,
     formatLabel: 'VeSync / Health Connect CSV',
     entries,
     savedMeals: [],
     foodItems: [],
+    containers: [],
     skippedRows: skipped,
   };
 }
