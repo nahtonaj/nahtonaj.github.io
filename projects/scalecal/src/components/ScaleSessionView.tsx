@@ -1486,7 +1486,7 @@ export function ScaleSessionView({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col gap-1.5 overflow-hidden">
       {/* Unified Top Row: Scale Mode / Tare / Reset (when active) OR Day Switcher + Single Bluetooth Pill */}
       <div className="flex shrink-0 items-center justify-between gap-1.5 pt-0.5">
         {isScaleActive ? (
@@ -1551,7 +1551,7 @@ export function ScaleSessionView({
       </div>
 
       {/* Rings Summary Card (+ 2x2 Manual Add grid when no scale session is active) */}
-      <section className="glass-pane shrink-0 space-y-2 rounded-[16px] p-2.5">
+      <section className="glass-pane shrink-0 space-y-1.5 rounded-[16px] p-2">
         {(() => {
           const remainingKcal = Math.round(goals.calories - (ringBase.kcal + combinedSessionTotals.kcal));
           const displayDailyKcal = Math.round(ringBase.kcal + combinedSessionTotals.kcal);
@@ -1596,20 +1596,20 @@ export function ScaleSessionView({
                     : 'danger'
               }
               weighingMode={isScaleActive}
-              size={isScaleActive ? 176 : 260}
+              size={isScaleActive ? 144 : 212}
             />
           );
         })()}
 
         {!isScaleActive && (
           <div
-            className="grid grid-cols-2 gap-2 pt-2.5"
+            className="grid grid-cols-2 gap-1.5 pt-2"
             style={{ borderTop: '1px solid var(--glass-divider)' }}
           >
             <button
               type="button"
               onClick={() => openManualSheet('barcode', true)}
-              className="glass-btn flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3.5 py-3 text-sm font-semibold"
+              className="glass-btn flex min-h-[40px] items-center justify-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold"
             >
               <Camera className="h-4 w-4" style={{ color: 'var(--ring-cal)' }} />
               Barcode Scan
@@ -1617,7 +1617,7 @@ export function ScaleSessionView({
             <button
               type="button"
               onClick={() => openManualSheet('weight_food', false)}
-              className="glass-cta flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3.5 py-3 text-sm font-semibold"
+              className="glass-cta flex min-h-[40px] items-center justify-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold"
             >
               <Search className="h-4 w-4" />
               Weight + Food
@@ -1625,7 +1625,7 @@ export function ScaleSessionView({
             <button
               type="button"
               onClick={() => openManualSheet('weight_gemini', false)}
-              className="glass-btn flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3.5 py-3 text-sm font-semibold"
+              className="glass-btn flex min-h-[40px] items-center justify-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold"
             >
               <Sparkles className="h-4 w-4" style={{ color: 'var(--ring-pro)' }} />
               Weight + AI
@@ -1633,7 +1633,7 @@ export function ScaleSessionView({
             <button
               type="button"
               onClick={() => openManualSheet('manual_macros', false)}
-              className="glass-btn flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3.5 py-3 text-sm font-semibold"
+              className="glass-btn flex min-h-[40px] items-center justify-center gap-2 rounded-2xl px-3 py-2 text-xs font-semibold"
             >
               <Plus className="h-4 w-4" style={{ color: 'var(--ring-fat)' }} />
               Manual Macros
@@ -1644,8 +1644,8 @@ export function ScaleSessionView({
 
       {/* Dedicated Scale Section (shown when connected or session rungs exist; keeps Today's Meals visible) */}
       {isScaleActive && (
-        <section className="glass-pane shrink-0 space-y-1.5 rounded-[16px] p-2.5">
-          <div className="flex items-center justify-between gap-1.5">
+        <section className="glass-pane flex min-h-0 flex-[0_1_auto] flex-col gap-1.5 overflow-hidden rounded-[16px] p-2">
+          <div className="flex shrink-0 items-center justify-between gap-1.5">
             <div className="flex min-w-0 items-center gap-1">
               <button
                 type="button"
@@ -1701,7 +1701,7 @@ export function ScaleSessionView({
 
           {autoAssignFood && (
             <div
-              className="flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-sm"
+              className="flex shrink-0 items-center justify-between gap-2 rounded-xl px-2.5 py-1 text-xs"
               style={{
                 background: 'var(--glass-pill-bg)',
                 border: '1px solid var(--glass-divider)',
@@ -1760,7 +1760,7 @@ export function ScaleSessionView({
           />
 
           {deltas.length > 0 && (
-            <div className="max-h-28 space-y-1.5 overflow-y-auto pr-0.5">
+            <div className="min-h-0 flex-1 max-h-24 space-y-1 overflow-y-auto pr-0.5">
               {deltas.map((d) => (
                 <SwipeActionRow
                   key={d.id}
@@ -1779,7 +1779,7 @@ export function ScaleSessionView({
                       direction: d.direction,
                     });
                   }}
-                  className="rounded-xl px-3 py-2"
+                  className="rounded-xl px-2.5 py-1.5"
                   style={{
                     background: 'var(--glass-pill-bg)',
                     border: '1px solid var(--glass-divider)',
@@ -1787,20 +1787,20 @@ export function ScaleSessionView({
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <span
-                        className="shrink-0 font-mono text-sm font-bold"
+                        className="shrink-0 font-mono text-xs font-bold"
                         style={{
                           color: d.direction === 'add' ? 'var(--ring-cal)' : 'var(--ring-carb)',
                         }}
                       >
                         {d.direction === 'add' ? `+${d.consumedGrams}g` : `−${d.consumedGrams}g`}
                       </span>
-                      <span className="truncate text-sm font-semibold">
+                      <span className="truncate text-xs font-semibold">
                         {d.cancelled ? `${d.label} (Put Back)` : d.label}
                       </span>
                     </div>
-                    <div className="shrink-0 text-right font-mono text-xs">
+                    <div className="shrink-0 text-right font-mono text-[11px]">
                       {d.kind === 'food' ? (
                         <>
                           <span className="font-semibold" style={{ color: 'var(--ring-cal)' }}>
@@ -1823,7 +1823,7 @@ export function ScaleSessionView({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex shrink-0 items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setShowRungsSheet(true)}
@@ -1886,10 +1886,10 @@ export function ScaleSessionView({
       )}
 
       {/* Selected Day's Meals Inline Feed (always visible, including during scale weighing) */}
-      <section className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden">
+      <section className="flex flex-1 min-h-[72px] flex-col gap-1.5 overflow-hidden">
         <div className="flex shrink-0 items-center justify-between gap-2 px-1">
           <span
-            className="truncate text-sm font-semibold uppercase tracking-wider"
+            className="truncate text-xs font-semibold uppercase tracking-wider"
             style={{ color: 'var(--glass-muted)' }}
           >
             {formatMealsHeading(selectedDateKey, todayDateKey, todayEntries.length)}
@@ -1936,12 +1936,12 @@ export function ScaleSessionView({
                       swipeLabel="Edit"
                       onTap={() => setExpandedMealId(isExpanded ? null : entry.id)}
                       onSwipeEdit={() => setEditingMealEntry(entry)}
-                      className="px-3.5 py-3"
+                      className="px-3 py-2"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
-                            <span className="truncate text-base font-semibold">{entry.title}</span>
+                            <span className="truncate text-sm font-semibold">{entry.title}</span>
                             <span
                               className="shrink-0 rounded px-1.5 py-0.5 text-[11px] uppercase"
                               style={{
@@ -1959,7 +1959,7 @@ export function ScaleSessionView({
                             </span>
                           </div>
                           <div
-                            className="mt-1 font-mono text-sm"
+                            className="mt-0.5 font-mono text-xs"
                             style={{ color: 'var(--glass-muted)' }}
                           >
                             <span className="font-semibold" style={{ color: 'var(--ring-cal)' }}>
@@ -2162,7 +2162,7 @@ export function ScaleSessionView({
             );
           })()}
 
-          <div className="flex-1 min-h-0 space-y-2 overflow-y-auto pr-0.5">
+          <div className="flex-1 min-h-0 space-y-1.5 overflow-y-auto pr-0.5">
             {deltas.length === 0 ? (
               <div
                 className="glass-pane rounded-[14px] p-4 text-center text-xs"
@@ -2197,13 +2197,13 @@ export function ScaleSessionView({
                           direction: d.direction,
                         })
                       }
-                      className="px-3.5 py-3"
+                      className="px-3 py-2"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span
-                              className="inline-flex shrink-0 items-center rounded-lg px-2.5 py-1 font-mono text-sm font-bold"
+                              className="inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 font-mono text-xs font-bold"
                               style={{
                                 background: 'var(--glass-pill-bg)',
                                 border: '1px solid var(--glass-divider)',
@@ -2215,7 +2215,7 @@ export function ScaleSessionView({
                                 ? `+${d.consumedGrams}g`
                                 : `−${d.consumedGrams}g`}
                             </span>
-                            <span className="truncate text-base font-semibold">
+                            <span className="truncate text-sm font-semibold">
                               {d.cancelled ? `${d.label} (Put Back)` : d.label}
                             </span>
                           </div>
@@ -2399,7 +2399,7 @@ export function ScaleSessionView({
 
           {activeFoodDeltas.length > 0 && (
             <section
-              className="glass-pane shrink-0 space-y-2 rounded-[14px] p-3"
+              className="glass-pane shrink-0 space-y-1.5 rounded-[14px] p-2.5"
               style={{ borderTop: '1px solid var(--glass-divider)' }}
             >
               <div className="flex items-center justify-between gap-2">
@@ -2425,7 +2425,7 @@ export function ScaleSessionView({
                       key={dk}
                       type="button"
                       onClick={() => onSelectDateKey(dk)}
-                      className="rounded-lg px-2.5 py-1 font-medium transition"
+                      className="rounded-lg px-2 py-1 font-medium transition"
                       style={
                         selectedDateKey === dk
                           ? { background: 'var(--glass-cta-bg)', color: 'var(--glass-cta-text)' }
@@ -2453,23 +2453,25 @@ export function ScaleSessionView({
                   placeholder="Optional meal title..."
                   value={mealTitle}
                   onChange={(e) => setMealTitle(e.target.value)}
-                  className="glass-input min-w-0 flex-1 rounded-xl px-3 py-2 text-xs"
+                  className="glass-input min-w-0 flex-1 rounded-xl px-2.5 py-1.5 text-xs"
                 />
                 <select
                   value={mealType}
                   onChange={(e) => setMealType(e.target.value as MealType)}
-                  className="glass-input rounded-xl px-2.5 py-2 text-xs"
+                  className="glass-input shrink-0 rounded-xl px-2 py-1.5 text-xs"
                 >
                   <option value="breakfast">Breakfast</option>
                   <option value="lunch">Lunch</option>
                   <option value="dinner">Dinner</option>
                   <option value="snack">Snack</option>
                 </select>
+              </div>
+              <div className="flex gap-1.5">
                 <button
                   type="button"
                   onClick={handleSaveSessionAsMeal}
                   title="Save meal template"
-                  className="glass-btn flex shrink-0 items-center gap-1 rounded-xl px-3.5 py-2.5 text-xs"
+                  className="glass-btn flex shrink-0 items-center gap-1 rounded-xl px-3 py-2 text-xs"
                   style={{ color: 'var(--ring-pro)' }}
                 >
                   <Bookmark className="h-4 w-4" />
@@ -2477,10 +2479,10 @@ export function ScaleSessionView({
                 <button
                   type="button"
                   onClick={() => void handleLogSession()}
-                  className={`${isSessionSavedAndClean ? 'glass-btn' : 'glass-cta'} flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold`}
+                  className={`${isSessionSavedAndClean ? 'glass-btn' : 'glass-cta'} flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold`}
                   style={isSessionSavedAndClean ? { color: 'var(--ring-cal)' } : undefined}
                 >
-                  <Check className="h-4 w-4" />
+                  <Check className="h-3.5 w-3.5" />
                   {isSessionSavedAndClean
                     ? 'Saved'
                     : savedSessionEntry

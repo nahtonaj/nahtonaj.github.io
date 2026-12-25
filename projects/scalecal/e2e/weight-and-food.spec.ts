@@ -662,4 +662,80 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await expect(page.getByRole('heading', { name: 'Edit Logged Meal' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Trends', exact: true })).toHaveCount(0);
   });
+
+  test('fits 375x667 mobile viewport with 14px base font and keeps Log buttons visible above nav', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    const scale = await installVirtualEsn00(page);
+    await page.goto('/');
+
+    const fontCheck = await page.evaluate(() => ({
+      fontSize: getComputedStyle(document.documentElement).fontSize,
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+    }));
+    expect(fontCheck.fontSize).toBe('14px');
+    expect(fontCheck.scrollHeight).toBeLessThanOrEqual(fontCheck.innerHeight + 1);
+
+    // Connect virtual ESN00 scale and lock 5 food rungs
+    await page.getByRole('button', { name: 'Bluetooth' }).click();
+    let totalG = 0;
+    for (let i = 1; i <= 5; i++) {
+      await page.getByRole('button', { name: /Next Lock Food/i }).click();
+      await page.getByRole('button', { name: /Chicken Breast, grilled\/cooked/i }).first().click();
+      totalG += 50;
+      await scale.emitPlateau(totalG, 12, 110);
+      await page.getByRole('button', { name: '+ Lock +50g' }).click();
+    }
+
+    await expect(page.getByRole('button', { name: /Rungs \(5\)/ })).toBeVisible();
+    const navBox = await page.locator('nav').boundingBox();
+    expect(navBox).not.toBeNull();
+
+    const rungsBtnBox = await page.getByRole('button', { name: /Rungs \(5\)/ }).boundingBox();
+    const logBtnBox = await page.getByRole('button', { name: 'Log (5)' }).boundingBox();
+    expect(rungsBtnBox).not.toBeNull();
+    expect(logBtnBox).not.toBeNull();
+    expect(rungsBtnBox!.y + rungsBtnBox!.height).toBeLessThanOrEqual(navBox!.y + 1);
+    expect(logBtnBox!.y + logBtnBox!.height).toBeLessThanOrEqual(navBox!.y + 1);
+
+    const overflowAfterRungs = await page.evaluate(() => ({
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+    }));
+    expect(overflowAfterRungs.scrollHeight).toBeLessThanOrEqual(overflowAfterRungs.innerHeight + 1);
+
+    // Open Rungs (5) sheet and verify Log (5) button stays fully inside 667px viewport
+    await page.getByRole('button', { name: /Rungs \(5\)/ }).click();
+    const sheetLogBox = await page.getByRole('button', { name: 'Log (5)' }).last().boundingBox();
+    expect(sheetLogBox).not.toBeNull();
+    expect(sheetLogBox!.y + sheetLogBox!.height).toBeLessThanOrEqual(667);
+    await page.getByRole('button', { name: 'Close Scale Rungs (5)' }).click();
+
+    // Switch to AI tab, paste a 6-component meal JSON, and verify Log button stays above nav
+    await page.getByRole('navigation').getByRole('button', { name: 'AI', exact: true }).click();
+    await page.getByRole('button', { name: /2\. Paste & Log/ }).click();
+    const sixItemMealJson = JSON.stringify({
+      schemaVersion: 2,
+      title: 'Six-Item Macro Bowl',
+      components: Array.from({ length: 6 }, (_, idx) => ({
+        name: `Bowl Item ${idx + 1}`,
+        portionLabel: '1 portion',
+        servingUnit: 'g',
+        estimatedGrams: 60,
+        kcal: 100,
+        proteinG: 8,
+        carbsG: 10,
+        fatG: 3,
+      })),
+    });
+    await page
+      .locator('textarea[placeholder*="Paste AI JSON response here"]')
+      .fill(sixItemMealJson);
+
+    const aiLogBox = await page.getByRole('button', { name: 'Log 600 kcal' }).boundingBox();
+    expect(aiLogBox).not.toBeNull();
+    expect(aiLogBox!.y + aiLogBox!.height).toBeLessThanOrEqual(navBox!.y + 1);
+  });
 });

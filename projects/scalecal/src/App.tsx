@@ -663,7 +663,7 @@ export function App() {
 
         {/* Main Content (locked to viewport, zero outer scroll; keep ScaleSessionView mounted so tab switching never clears active weighing state) */}
         <main
-          className="flex flex-1 min-h-0 flex-col overflow-hidden px-3 py-1.5 touch-pan-y"
+          className="flex flex-1 min-h-0 flex-col overflow-hidden px-3 py-1 touch-pan-y"
           data-testid="main-swipe-area"
           onPointerDown={handleMainPointerDown}
           onPointerMove={handleMainPointerMove}
@@ -745,7 +745,7 @@ export function App() {
 
         {/* Frosted Bottom Navigation */}
         <nav
-          className="glass-chrome shrink-0 z-30"
+          className="glass-chrome shrink-0 z-30 pb-[env(safe-area-inset-bottom)]"
           style={{ borderTop: '1px solid var(--glass-divider)' }}
         >
           <div className="mx-auto grid max-w-lg grid-cols-4">
@@ -763,14 +763,14 @@ export function App() {
                   key={id}
                   type="button"
                   onClick={() => setTab(id)}
-                  className="flex flex-col items-center gap-1.5 py-3 text-xs font-medium transition active:scale-95"
+                  className="flex flex-col items-center gap-1 py-2 text-[11px] font-medium transition active:scale-95"
                   style={{
                     color: active ? 'var(--glass-text)' : 'var(--glass-muted)',
                     boxShadow: active ? 'inset 0 2px 0 var(--ring-cal)' : undefined,
                   }}
                 >
                   <Icon
-                    className="h-5 w-5"
+                    className="h-4 w-4"
                     style={{ color: active ? 'var(--ring-cal)' : undefined }}
                   />
                   {label}

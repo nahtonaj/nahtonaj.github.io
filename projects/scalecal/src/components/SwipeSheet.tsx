@@ -173,7 +173,7 @@ export function SwipeSheet({ title, subtitle, onClose, children }: SwipeSheetPro
     >
       <div
         ref={sheetRef}
-        className="glass-pane flex h-[94dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[24px] shadow-2xl"
+        className="glass-pane flex h-[92dvh] max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[24px] shadow-2xl"
         style={{
           background: 'var(--glass-modal-bg)',
           transform: isClosing ? 'translateY(100%)' : `translateY(${dragY}px)`,
@@ -217,7 +217,7 @@ export function SwipeSheet({ title, subtitle, onClose, children }: SwipeSheetPro
 
         {/* Full-Height Sheet Content */}
         <div
-          className="flex flex-1 min-h-0 flex-col gap-2.5 overflow-hidden px-4 pb-4"
+          className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden px-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           onTouchStart={handleBodyTouchStart}
           onTouchMove={handleBodyTouchMove}
           onTouchEnd={handleBodyTouchEnd}

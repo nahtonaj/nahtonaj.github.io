@@ -483,7 +483,7 @@ export function TodayView({
           onClick={() => setShowTodayDetails(false)}
         >
           <div
-            className="glass-pane w-full max-w-md max-h-[80vh] overflow-y-auto space-y-2.5 rounded-[20px] p-4"
+            className="glass-pane w-full max-w-md max-h-[85dvh] overflow-y-auto space-y-2.5 rounded-[20px] p-4"
             style={{ background: 'var(--glass-modal-bg)' }}
             onClick={(e) => e.stopPropagation()}
           >

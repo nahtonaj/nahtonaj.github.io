@@ -23,6 +23,7 @@ interface ConcentricRingsProps {
   centerBottom: string;
   centerBottomTone?: 'accent' | 'danger' | 'muted';
   weighingMode?: boolean;
+  hideLegend?: boolean;
   size?: number;
 }
 
@@ -44,6 +45,7 @@ export function ConcentricRings({
   centerBottom,
   centerBottomTone = 'accent',
   weighingMode = false,
+  hideLegend = false,
   size = 276,
 }: ConcentricRingsProps) {
   const lockedSums: RingMacros = (steps ?? []).reduce(
@@ -131,14 +133,14 @@ export function ConcentricRings({
   const showSettleArc = settleProgress > 0.02 && settleProgress < 1;
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       <div className="flex justify-center">
         <svg
           width={size}
           height={size}
           viewBox="0 0 224 224"
           className="h-auto max-w-full overflow-visible select-none"
-          style={{ maxHeight: weighingMode ? '30dvh' : '36dvh' }}
+          style={{ maxHeight: weighingMode ? '22dvh' : '27dvh' }}
         >
           {rings.map((ring) => {
             const circ = 2 * Math.PI * ring.r;
@@ -295,52 +297,54 @@ export function ConcentricRings({
       </div>
 
       {/* 4-column legend matching outer -> inner ring order (shows remaining to goal) */}
-      <div
-        className="grid grid-cols-4 gap-1.5 pt-2 text-center"
-        style={{ borderTop: '1px solid var(--glass-divider)' }}
-      >
-        {rings.map((ring) => {
-          const isCal = ring.key === 'cal';
-          const unit = isCal ? '' : 'g';
-          const effectiveTotal = Math.round(ring.val + (weighingMode ? ring.add : 0));
-          const remaining = Math.round(ring.goal - (ring.val + (weighingMode ? ring.add : 0)));
-          const isOver = remaining < 0;
-          const primary =
-            weighingMode && ring.add > 0
-              ? `+${Math.round(ring.add)}${unit} · ${effectiveTotal.toLocaleString()}${unit}`
-              : `${effectiveTotal.toLocaleString()}/${Math.round(ring.goal).toLocaleString()}${unit}`;
-          const remainderLabel = isOver
-            ? `${Math.abs(remaining).toLocaleString()}${unit} over`
-            : `${remaining.toLocaleString()}${unit} left`;
+      {!hideLegend && (
+        <div
+          className="grid grid-cols-4 gap-1.5 pt-1.5 text-center"
+          style={{ borderTop: '1px solid var(--glass-divider)' }}
+        >
+          {rings.map((ring) => {
+            const isCal = ring.key === 'cal';
+            const unit = isCal ? '' : 'g';
+            const effectiveTotal = Math.round(ring.val + (weighingMode ? ring.add : 0));
+            const remaining = Math.round(ring.goal - (ring.val + (weighingMode ? ring.add : 0)));
+            const isOver = remaining < 0;
+            const primary =
+              weighingMode && ring.add > 0
+                ? `+${Math.round(ring.add)}${unit} · ${effectiveTotal.toLocaleString()}${unit}`
+                : `${effectiveTotal.toLocaleString()}/${Math.round(ring.goal).toLocaleString()}${unit}`;
+            const remainderLabel = isOver
+              ? `${Math.abs(remaining).toLocaleString()}${unit} over`
+              : `${remaining.toLocaleString()}${unit} left`;
 
-          return (
-            <div key={ring.key}>
-              <div
-                className="flex items-center justify-center gap-1 text-xs font-medium"
-                style={{ color: 'var(--glass-muted)' }}
-              >
-                <span
-                  className="h-2.5 w-2.5 shrink-0 rounded-full"
-                  style={{ background: ring.color, boxShadow: `0 0 6px ${ring.color}` }}
-                />
-                <span>{ring.label}</span>
+            return (
+              <div key={ring.key}>
+                <div
+                  className="flex items-center justify-center gap-1 text-[11px] font-medium"
+                  style={{ color: 'var(--glass-muted)' }}
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ background: ring.color, boxShadow: `0 0 6px ${ring.color}` }}
+                  />
+                  <span>{ring.label}</span>
+                </div>
+                <div
+                  className="mt-0.5 font-mono text-[11px] font-medium tabular-nums"
+                  style={{ color: 'var(--glass-text)' }}
+                >
+                  {primary}
+                </div>
+                <div
+                  className="font-mono text-xs font-semibold tabular-nums"
+                  style={{ color: isOver ? '#fb7185' : ring.color }}
+                >
+                  {remainderLabel}
+                </div>
               </div>
-              <div
-                className="mt-0.5 font-mono text-xs font-medium tabular-nums"
-                style={{ color: 'var(--glass-text)' }}
-              >
-                {primary}
-              </div>
-              <div
-                className="font-mono text-sm font-semibold tabular-nums"
-                style={{ color: isOver ? '#fb7185' : ring.color }}
-              >
-                {remainderLabel}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

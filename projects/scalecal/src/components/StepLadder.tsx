@@ -136,7 +136,7 @@ export function StepLadder({
   if (emptyAfterBase) {
     return (
       <div
-        className="space-y-1.5 rounded-xl p-2"
+        className="shrink-0 space-y-1.5 rounded-xl p-1.5"
         style={{
           background: 'var(--glass-pill-bg)',
           border: '1px solid var(--glass-divider)',
@@ -144,7 +144,7 @@ export function StepLadder({
       >
         {headerBar}
         <div
-          className={`flex ${compact ? 'h-11' : 'h-16'} items-center justify-center px-3 text-center text-xs`}
+          className={`flex ${compact ? 'h-9' : 'h-14'} items-center justify-center px-3 text-center text-xs`}
           style={{ color: 'var(--glass-muted)' }}
         >
           Place anything on the scale — pick Food or Base / Packaging per rung, or tap Tare.
@@ -164,11 +164,11 @@ export function StepLadder({
   );
 
   const width = 420;
-  const height = compact ? 116 : 148;
+  const height = compact ? 92 : 132;
   const padL = 42;
   const padR = 14;
-  const padT = compact ? 22 : 26;
-  const padB = compact ? 26 : 30;
+  const padT = compact ? 18 : 24;
+  const padB = compact ? 22 : 28;
 
   const weights = rungs.map((r) => r.weightG);
   const minG = Math.floor((Math.min(0, ...weights) - 10) / 50) * 50;
@@ -183,14 +183,14 @@ export function StepLadder({
 
   return (
     <div
-      className="space-y-1 rounded-xl p-2"
+      className="shrink-0 space-y-1 rounded-xl p-1.5"
       style={{
         background: 'var(--glass-pill-bg)',
         border: '1px solid var(--glass-divider)',
       }}
     >
       {headerBar}
-      <svg viewBox={`0 0 ${width} ${height}`} className={compact ? 'h-28 w-full overflow-visible' : 'h-36 w-full overflow-visible'}>
+      <svg viewBox={`0 0 ${width} ${height}`} className={compact ? 'h-[92px] w-full overflow-visible' : 'h-32 w-full overflow-visible'}>
         {/* Horizontal axis ticks */}
         {[minG, Math.round((minG + maxG) / 2), maxG].map((tick) => {
           const y = toY(tick);

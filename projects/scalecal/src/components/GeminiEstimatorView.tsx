@@ -437,13 +437,19 @@ export function GeminiEstimatorView({
       {/* Step 2: Paste Gemini Response & Review Breakdown */}
       {stepTab === 'paste' && (
         <div className="flex flex-1 min-h-0 flex-col gap-2 overflow-hidden">
-          <section className="glass-pane shrink-0 space-y-2 rounded-[16px] p-3">
+          <section
+            className={`glass-pane shrink-0 rounded-[16px] ${
+              estimate ? 'space-y-1.5 p-2' : 'space-y-2 p-3'
+            }`}
+          >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-semibold">Paste AI JSON Output</h2>
               <button
                 type="button"
                 onClick={handlePasteFromClipboard}
-                className="glass-btn flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium"
+                className={`glass-btn flex items-center gap-1.5 rounded-xl text-xs font-medium ${
+                  estimate ? 'px-2.5 py-1.5' : 'px-3.5 py-2'
+                }`}
               >
                 <ClipboardPaste className="h-4 w-4" style={{ color: 'var(--ring-pro)' }} />
                 Paste
@@ -451,11 +457,11 @@ export function GeminiEstimatorView({
             </div>
 
             <textarea
-              rows={estimate ? 2 : 5}
+              rows={estimate ? 1 : 4}
               placeholder="Paste AI JSON response here..."
               value={pastedText}
               onChange={(e) => applyParsedText(e.target.value)}
-              className="glass-input w-full rounded-xl p-2.5 font-mono text-[11px]"
+              className="glass-input w-full rounded-xl p-2 font-mono text-[11px]"
             />
 
             {parseError && (
@@ -491,18 +497,25 @@ export function GeminiEstimatorView({
                   <p className="text-[11px]" style={{ color: 'var(--glass-muted)' }}>
                     Net {netFoodG}g • {estimate.kcalRangeLow}–{estimate.kcalRangeHigh} kcal
                   </p>
+                  <p className="mt-0.5 font-mono text-[11px]" style={{ color: 'var(--glass-muted)' }}>
+                    P {Math.round(computedTotals.proteinG)}g · C {Math.round(computedTotals.carbsG)}g · F{' '}
+                    {Math.round(computedTotals.fatG)}g
+                  </p>
                 </div>
-                <ConcentricRings
-                  goals={goals}
-                  base={todayTotals}
-                  pending={computedTotals}
-                  centerTop="Estimate"
-                  centerBig={String(Math.round(computedTotals.kcal))}
-                  centerBottom={`Net ${netFoodG}g`}
-                  centerBottomTone="accent"
-                  weighingMode
-                  size={212}
-                />
+                <div className="shrink-0">
+                  <ConcentricRings
+                    goals={goals}
+                    base={todayTotals}
+                    pending={computedTotals}
+                    centerTop="Estimate"
+                    centerBig={String(Math.round(computedTotals.kcal))}
+                    centerBottom={`Net ${netFoodG}g`}
+                    centerBottomTone="accent"
+                    weighingMode
+                    hideLegend
+                    size={96}
+                  />
+                </div>
               </div>
 
               <div className="flex-1 min-h-0 space-y-2 overflow-y-auto pr-0.5">
@@ -640,11 +653,11 @@ export function GeminiEstimatorView({
                 )}
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-2 pt-1">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 pt-1">
                 <select
                   value={mealType}
                   onChange={(e) => setMealType(e.target.value as MealType)}
-                  className="glass-input rounded-xl px-2.5 py-2 text-xs"
+                  className="glass-input rounded-xl px-2 py-2 text-xs"
                 >
                   <option value="breakfast">Breakfast</option>
                   <option value="lunch">Lunch</option>
@@ -664,7 +677,7 @@ export function GeminiEstimatorView({
                   type="button"
                   onClick={handleSaveAsMeal}
                   title="Save to Saved Meals"
-                  className="glass-btn flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-medium"
+                  className="glass-btn flex shrink-0 items-center gap-1 rounded-xl px-3 py-2 text-xs font-medium"
                   style={{ color: 'var(--ring-pro)' }}
                 >
                   <Bookmark className="h-4 w-4" />
@@ -673,7 +686,7 @@ export function GeminiEstimatorView({
                 <button
                   type="button"
                   onClick={handleLogEstimate}
-                  className="glass-cta flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold"
+                  className="glass-cta flex-1 rounded-xl px-3.5 py-2 text-xs font-semibold"
                 >
                   Log {Math.round(computedTotals.kcal)} kcal
                 </button>

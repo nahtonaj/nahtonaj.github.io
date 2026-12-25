@@ -121,7 +121,7 @@ export function FoodPreviewModal({
       onClick={onClose}
     >
       <div
-        className="glass-pane w-full max-w-md max-h-[86vh] overflow-y-auto space-y-3 rounded-[20px] p-4"
+        className="glass-pane w-full max-w-md max-h-[88dvh] overflow-y-auto space-y-3 rounded-[20px] p-4"
         style={{ background: 'var(--glass-modal-bg)' }}
         onClick={(e) => e.stopPropagation()}
       >
