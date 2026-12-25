@@ -3,19 +3,26 @@ import { normalizeBarcode } from './barcode';
 import { type MealTimeWindows, sanitizeMealTimeWindows } from './mealTimeWindows';
 import { hasAnyDetails } from './nutrients';
 import { clampAutoLockMs } from './scaleSettings';
+import type { GlassTheme } from './themeSettings';
 import type {
   ContainerPreset,
   DailyGoals,
   DetailedNutrients,
   FoodItem,
+  HealthSyncOutboxItem,
   MealEntry,
   MealType,
   SavedMeal,
 } from './types';
+import type { Esn00TareVariant, KnownBleScale } from './webBleEsn00Driver';
 
 export interface ScaleCalBackupSettings {
+  theme?: GlassTheme;
   autoLockMs?: number;
   mealTimeWindows?: MealTimeWindows;
+  usdaApiKey?: string;
+  knownScales?: KnownBleScale[];
+  tareVariants?: Record<string, Esn00TareVariant>;
 }
 
 export interface ScaleCalBackupPayload {
@@ -26,6 +33,7 @@ export interface ScaleCalBackupPayload {
   savedMeals: SavedMeal[];
   foodItems: FoodItem[];
   containers: ContainerPreset[];
+  healthSyncOutbox?: HealthSyncOutboxItem[];
   dailyGoals?: DailyGoals;
   settings?: ScaleCalBackupSettings;
 }
@@ -39,6 +47,7 @@ export type ParseImportResult =
       savedMeals: SavedMeal[];
       foodItems: FoodItem[];
       containers: ContainerPreset[];
+      healthSyncOutbox: HealthSyncOutboxItem[];
       dailyGoals?: DailyGoals;
       settings?: ScaleCalBackupSettings;
       skippedRows: number;
@@ -408,10 +417,39 @@ function sanitizeDailyGoals(raw: unknown): DailyGoals | undefined {
   };
 }
 
+function sanitizeOutboxItem(raw: unknown): HealthSyncOutboxItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  if (
+    !isNonEmptyString(o.id) ||
+    !isNonEmptyString(o.mealEntryId) ||
+    (o.operation !== 'upsert' && o.operation !== 'delete') ||
+    !isFiniteNonNeg(o.version) ||
+    typeof o.payloadJson !== 'string' ||
+    (o.status !== 'pending' && o.status !== 'synced' && o.status !== 'error') ||
+    !isFiniteNonNeg(o.createdAt)
+  ) {
+    return null;
+  }
+  return {
+    id: o.id.trim(),
+    mealEntryId: o.mealEntryId.trim(),
+    operation: o.operation,
+    version: Math.floor(o.version),
+    payloadJson: o.payloadJson,
+    status: o.status,
+    createdAt: o.createdAt,
+    ...(typeof o.lastError === 'string' ? { lastError: o.lastError } : {}),
+  };
+}
+
 function sanitizeBackupSettings(raw: unknown): ScaleCalBackupSettings | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const s = raw as Record<string, unknown>;
   const out: ScaleCalBackupSettings = {};
+  if (s.theme === 'obsidian' || s.theme === 'quartz') {
+    out.theme = s.theme;
+  }
   if (typeof s.autoLockMs === 'number' && Number.isFinite(s.autoLockMs)) {
     out.autoLockMs = clampAutoLockMs(s.autoLockMs);
   }
@@ -420,7 +458,42 @@ function sanitizeBackupSettings(raw: unknown): ScaleCalBackupSettings | undefine
       s.mealTimeWindows as Partial<MealTimeWindows>,
     );
   }
-  return out.autoLockMs !== undefined || out.mealTimeWindows !== undefined ? out : undefined;
+  if (typeof s.usdaApiKey === 'string') {
+    out.usdaApiKey = s.usdaApiKey.trim();
+  }
+  if (Array.isArray(s.knownScales)) {
+    const cleanScales: KnownBleScale[] = [];
+    for (const item of s.knownScales) {
+      if (item && typeof item === 'object' && isNonEmptyString((item as Record<string, unknown>).id)) {
+        const rec = item as Record<string, unknown>;
+        cleanScales.push({
+          id: (rec.id as string).trim(),
+          name: isNonEmptyString(rec.name) ? rec.name.trim() : 'Etekcity ESN00',
+        });
+        if (cleanScales.length >= 8) break;
+      }
+    }
+    out.knownScales = cleanScales;
+  }
+  if (s.tareVariants && typeof s.tareVariants === 'object' && !Array.isArray(s.tareVariants)) {
+    const cleanVariants: Record<string, Esn00TareVariant> = {};
+    for (const [deviceId, val] of Object.entries(s.tareVariants as Record<string, unknown>)) {
+      if (val && typeof val === 'object' && deviceId.trim()) {
+        const v = val as Record<string, unknown>;
+        if (
+          (v.payloadByte === 0x00 || v.payloadByte === 0x01) &&
+          (v.writeMode === 'withResponse' || v.writeMode === 'withoutResponse')
+        ) {
+          cleanVariants[deviceId.trim()] = {
+            payloadByte: v.payloadByte,
+            writeMode: v.writeMode,
+          };
+        }
+      }
+    }
+    out.tareVariants = cleanVariants;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function parseNutritionImport(rawText: string): ParseImportResult {
@@ -441,6 +514,7 @@ export function parseNutritionImport(rawText: string): ParseImportResult {
           Array.isArray(obj.savedMeals) ||
           Array.isArray(obj.foodItems) ||
           Array.isArray(obj.containers) ||
+          Array.isArray(obj.healthSyncOutbox) ||
           (obj.dailyGoals !== undefined && typeof obj.dailyGoals === 'object') ||
           (obj.settings !== undefined && typeof obj.settings === 'object');
 
@@ -478,6 +552,14 @@ export function parseNutritionImport(rawText: string): ParseImportResult {
               else skippedRows++;
             }
           }
+          const healthSyncOutbox: HealthSyncOutboxItem[] = [];
+          if (Array.isArray(obj.healthSyncOutbox)) {
+            for (const row of obj.healthSyncOutbox) {
+              const clean = sanitizeOutboxItem(row);
+              if (clean) healthSyncOutbox.push(clean);
+              else skippedRows++;
+            }
+          }
           const dailyGoals = sanitizeDailyGoals(obj.dailyGoals);
           const settings = sanitizeBackupSettings(obj.settings);
           return {
@@ -488,6 +570,7 @@ export function parseNutritionImport(rawText: string): ParseImportResult {
             savedMeals,
             foodItems,
             containers,
+            healthSyncOutbox,
             dailyGoals,
             settings,
             skippedRows,
@@ -503,6 +586,7 @@ export function parseNutritionImport(rawText: string): ParseImportResult {
             savedMeals: [],
             foodItems: [],
             containers: [],
+            healthSyncOutbox: [],
             skippedRows: 0,
           };
         }
@@ -531,6 +615,7 @@ export function parseNutritionImport(rawText: string): ParseImportResult {
           savedMeals: [],
           foodItems: [],
           containers: [],
+          healthSyncOutbox: [],
           skippedRows: skipped,
         };
       }
@@ -584,6 +669,7 @@ export function parseNutritionImport(rawText: string): ParseImportResult {
     savedMeals: [],
     foodItems: [],
     containers: [],
+    healthSyncOutbox: [],
     skippedRows: skipped,
   };
 }

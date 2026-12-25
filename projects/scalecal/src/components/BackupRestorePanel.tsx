@@ -4,6 +4,7 @@ import { Check, ClipboardPaste, Copy, Download, Upload } from 'lucide-react';
 import type { AppNotifyFn } from '../App';
 import {
   type BackupImportMode,
+  DEFAULT_GOALS,
   db,
   exportFullBackup,
   getLocalDateKey,
@@ -28,6 +29,7 @@ export function BackupRestorePanel({
   const savedMeals = useLiveQuery(() => db.savedMeals.toArray(), [dbSyncRev]) ?? [];
   const foodItems = useLiveQuery(() => db.foodItems.toArray(), [dbSyncRev]) ?? [];
   const containers = useLiveQuery(() => db.containers.toArray(), [dbSyncRev]) ?? [];
+  const goals = useLiveQuery(() => db.dailyGoals.get('default'), [dbSyncRev]) ?? DEFAULT_GOALS;
 
   const [importText, setImportText] = useState('');
   const [importMode, setImportMode] = useState<BackupImportMode>('merge');
@@ -117,6 +119,7 @@ export function BackupRestorePanel({
           savedMeals: parsedImport.savedMeals,
           foodItems: parsedImport.foodItems,
           containers: parsedImport.containers,
+          healthSyncOutbox: parsedImport.healthSyncOutbox,
           dailyGoals: parsedImport.dailyGoals,
           settings: parsedImport.settings,
           isScaleCalBackup: parsedImport.isScaleCalBackup,
@@ -130,8 +133,9 @@ export function BackupRestorePanel({
         `${summary.foodItems} food(s)`,
       ];
       if (summary.containers > 0) parts.push(`${summary.containers} container(s)`);
-      if (summary.goalsRestored) parts.push('goals');
-      if (summary.settingsRestored) parts.push('settings');
+      if (summary.healthSyncOutbox > 0) parts.push(`${summary.healthSyncOutbox} sync item(s)`);
+      if (summary.goalsRestored) parts.push('targets');
+      if (summary.settingsRestored) parts.push('configs');
       notify(
         'success',
         mode === 'replace' ? 'Restored backup (replaced local data)' : 'Imported data',
@@ -158,8 +162,13 @@ export function BackupRestorePanel({
           parsedImport.containers.length > 0
             ? `${parsedImport.containers.length} container(s)`
             : null,
-          parsedImport.dailyGoals ? 'goals' : null,
-          parsedImport.settings ? 'settings' : null,
+          parsedImport.healthSyncOutbox.length > 0
+            ? `${parsedImport.healthSyncOutbox.length} sync`
+            : null,
+          parsedImport.dailyGoals
+            ? `targets (${parsedImport.dailyGoals.calories} kcal)`
+            : null,
+          parsedImport.settings ? 'all configs' : null,
         ]
           .filter(Boolean)
           .join(' · ')
@@ -187,8 +196,9 @@ export function BackupRestorePanel({
         <div>
           <h2 className="text-xs font-semibold">Export Backup</h2>
           <p className="mt-0.5 font-mono text-[11px]" style={{ color: 'var(--glass-muted)' }}>
-            {allEntries.length} meals · {savedMeals.length} saved meals · {foodItems.length} foods ·{' '}
-            {containers.length} containers · goals &amp; settings
+            {allEntries.length} meals · {savedMeals.length} saved · {foodItems.length} foods ·{' '}
+            {containers.length} containers · targets ({goals.calories} kcal · P{goals.proteinG} C
+            {goals.carbsG} F{goals.fatG}) · all configs
           </p>
         </div>
 
@@ -234,8 +244,8 @@ export function BackupRestorePanel({
           <h2 className="text-xs font-semibold">Import / Restore Data</h2>
           <p className="mt-0.5 text-[11px] leading-snug" style={{ color: 'var(--glass-muted)' }}>
             Supports <strong style={{ color: 'var(--glass-text)' }}>ScaleCal Full JSON</strong>{' '}
-            (meals, saved meals, foods, containers, goals &amp; settings) or VeSync / Health Connect
-            CSV/JSON.
+            (meals, saved meals, foods, containers, sync queue, targets, theme &amp; all configs) or
+            VeSync / Health Connect CSV/JSON.
           </p>
         </div>
 

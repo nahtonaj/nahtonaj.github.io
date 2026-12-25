@@ -41,7 +41,7 @@ export interface RawBleLogEntry {
   note?: string;
 }
 
-interface KnownBleScale {
+export interface KnownBleScale {
   id: string;
   name: string;
 }
@@ -219,6 +219,91 @@ function rememberKnownScale(id: string, name: string): void {
     localStorage.setItem(KNOWN_SCALES_KEY, JSON.stringify(list.slice(0, 8)));
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+export function exportBleScaleConfigs(): {
+  knownScales: KnownBleScale[];
+  tareVariants: Record<string, Esn00TareVariant>;
+} {
+  const knownScales = getKnownScales();
+  const tareVariants: Record<string, Esn00TareVariant> = {};
+  for (const [deviceId, variant] of memoryTareVariantCache.entries()) {
+    tareVariants[deviceId] = { ...variant };
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key?.startsWith(TARE_VARIANT_KEY_PREFIX)) continue;
+        const deviceId = key.slice(TARE_VARIANT_KEY_PREFIX.length);
+        if (!deviceId) continue;
+        const variant = getCachedTareVariant(deviceId);
+        if (variant) {
+          tareVariants[deviceId] = { ...variant };
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return { knownScales, tareVariants };
+}
+
+export function importBleScaleConfigs(
+  configs: {
+    knownScales?: KnownBleScale[];
+    tareVariants?: Record<string, Esn00TareVariant>;
+  },
+  mode: 'merge' | 'replace' = 'merge',
+): void {
+  if (mode === 'replace') {
+    clearCachedTareVariants();
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.removeItem(KNOWN_SCALES_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
+  if (Array.isArray(configs.knownScales)) {
+    const existing = mode === 'replace' ? [] : getKnownScales();
+    const seen = new Set<string>();
+    const merged: KnownBleScale[] = [];
+    for (const s of [...configs.knownScales, ...existing]) {
+      if (!s || typeof s.id !== 'string' || !s.id.trim() || seen.has(s.id)) continue;
+      seen.add(s.id);
+      merged.push({
+        id: s.id.trim(),
+        name: typeof s.name === 'string' && s.name.trim() ? s.name.trim() : 'Etekcity ESN00',
+      });
+      if (merged.length >= 8) break;
+    }
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(KNOWN_SCALES_KEY, JSON.stringify(merged));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  }
+
+  if (configs.tareVariants && typeof configs.tareVariants === 'object') {
+    for (const [deviceId, variant] of Object.entries(configs.tareVariants)) {
+      if (
+        deviceId &&
+        variant &&
+        (variant.payloadByte === 0x00 || variant.payloadByte === 0x01) &&
+        (variant.writeMode === 'withResponse' || variant.writeMode === 'withoutResponse')
+      ) {
+        saveCachedTareVariant(deviceId, {
+          payloadByte: variant.payloadByte,
+          writeMode: variant.writeMode,
+        });
+      }
+    }
   }
 }
 

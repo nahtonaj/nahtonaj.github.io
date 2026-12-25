@@ -4,7 +4,10 @@ import { checkMacroConsistency, repairPer100Macros } from '../domain/macroRepair
 import { isVirtualSavedMealFoodId } from '../domain/savedMealPortion';
 import { getStoredMealTimeWindows, setStoredMealTimeWindows } from '../domain/mealTimeWindows';
 import { getStoredAutoLockMs, setStoredAutoLockMs } from '../domain/scaleSettings';
+import { getStoredGlassTheme, setStoredGlassTheme } from '../domain/themeSettings';
 import type { ScaleCalBackupPayload, ScaleCalBackupSettings } from '../domain/vesyncImport';
+import { exportBleScaleConfigs, importBleScaleConfigs } from '../domain/webBleEsn00Driver';
+import { getStoredUsdaApiKey, setStoredUsdaApiKey } from '../services/nutritionLookup';
 import type {
   ContainerPreset,
   DailyGoals,
@@ -520,19 +523,24 @@ export interface ImportScaleCalSummary {
   savedMeals: number;
   foodItems: number;
   containers: number;
+  healthSyncOutbox: number;
   goalsRestored: boolean;
   settingsRestored: boolean;
 }
 
 export async function exportFullBackup(): Promise<ScaleCalBackupPayload> {
   await ensureDbOpen();
-  const [mealEntries, savedMeals, foodItems, containers, dailyGoals] = await Promise.all([
-    db.mealEntries.toArray(),
-    db.savedMeals.toArray(),
-    db.foodItems.toArray(),
-    db.containers.toArray(),
-    db.dailyGoals.get('default'),
-  ]);
+  const [mealEntries, savedMeals, foodItems, containers, healthSyncOutbox, dailyGoals] =
+    await Promise.all([
+      db.mealEntries.toArray(),
+      db.savedMeals.toArray(),
+      db.foodItems.toArray(),
+      db.containers.toArray(),
+      db.healthSyncOutbox.toArray(),
+      db.dailyGoals.get('default'),
+    ]);
+  const bleConfigs = exportBleScaleConfigs();
+  const usdaKey = getStoredUsdaApiKey();
   return {
     app: 'scalecal',
     schemaVersion: 2,
@@ -541,10 +549,17 @@ export async function exportFullBackup(): Promise<ScaleCalBackupPayload> {
     savedMeals,
     foodItems,
     containers,
+    healthSyncOutbox,
     dailyGoals: dailyGoals ?? DEFAULT_GOALS,
     settings: {
+      theme: getStoredGlassTheme(),
       autoLockMs: getStoredAutoLockMs(),
       mealTimeWindows: getStoredMealTimeWindows(),
+      ...(usdaKey && usdaKey !== 'DEMO_KEY' ? { usdaApiKey: usdaKey } : {}),
+      ...(bleConfigs.knownScales.length > 0 ? { knownScales: bleConfigs.knownScales } : {}),
+      ...(Object.keys(bleConfigs.tareVariants).length > 0
+        ? { tareVariants: bleConfigs.tareVariants }
+        : {}),
     },
   };
 }
@@ -555,6 +570,7 @@ export async function importScaleCalData(
     savedMeals: SavedMeal[];
     foodItems: FoodItem[];
     containers?: ContainerPreset[];
+    healthSyncOutbox?: HealthSyncOutboxItem[];
     dailyGoals?: DailyGoals;
     settings?: ScaleCalBackupSettings;
     isScaleCalBackup?: boolean;
@@ -567,16 +583,18 @@ export async function importScaleCalData(
     barcode: normalizeBarcode(f.barcode),
   }));
   const incomingContainers = input.containers ?? [];
+  const incomingOutbox = input.healthSyncOutbox ?? [];
 
   await db.transaction(
     'rw',
-    [db.mealEntries, db.savedMeals, db.foodItems, db.containers, db.dailyGoals],
+    [db.mealEntries, db.savedMeals, db.foodItems, db.containers, db.dailyGoals, db.healthSyncOutbox],
     async () => {
       if (mode === 'replace' && input.isScaleCalBackup) {
         await db.mealEntries.clear();
         await db.savedMeals.clear();
         await db.foodItems.clear();
         await db.containers.clear();
+        await db.healthSyncOutbox.clear();
 
         if (normalizedFoods.length > 0) {
           await db.foodItems.bulkPut(normalizedFoods);
@@ -594,6 +612,9 @@ export async function importScaleCalData(
         if (input.savedMeals.length > 0) {
           await db.savedMeals.bulkPut(input.savedMeals);
         }
+        if (incomingOutbox.length > 0) {
+          await db.healthSyncOutbox.bulkPut(incomingOutbox);
+        }
         if (input.dailyGoals) {
           await db.dailyGoals.put({ ...input.dailyGoals, id: 'default' });
         }
@@ -610,6 +631,9 @@ export async function importScaleCalData(
         if (incomingContainers.length > 0) {
           await db.containers.bulkPut(incomingContainers);
         }
+        if (incomingOutbox.length > 0) {
+          await db.healthSyncOutbox.bulkPut(incomingOutbox);
+        }
         if (input.dailyGoals) {
           await db.dailyGoals.put({ ...input.dailyGoals, id: 'default' });
         }
@@ -618,12 +642,37 @@ export async function importScaleCalData(
   );
 
   let settingsRestored = false;
+  if (input.settings?.theme !== undefined) {
+    setStoredGlassTheme(input.settings.theme);
+    settingsRestored = true;
+  }
   if (input.settings?.autoLockMs !== undefined) {
     setStoredAutoLockMs(input.settings.autoLockMs);
     settingsRestored = true;
   }
   if (input.settings?.mealTimeWindows !== undefined) {
     setStoredMealTimeWindows(input.settings.mealTimeWindows);
+    settingsRestored = true;
+  }
+  if (input.settings?.usdaApiKey !== undefined) {
+    setStoredUsdaApiKey(input.settings.usdaApiKey);
+    settingsRestored = true;
+  } else if (mode === 'replace' && input.isScaleCalBackup && input.settings) {
+    setStoredUsdaApiKey('');
+    settingsRestored = true;
+  }
+  if (
+    input.settings?.knownScales !== undefined ||
+    input.settings?.tareVariants !== undefined ||
+    (mode === 'replace' && input.isScaleCalBackup && input.settings)
+  ) {
+    importBleScaleConfigs(
+      {
+        knownScales: input.settings?.knownScales,
+        tareVariants: input.settings?.tareVariants,
+      },
+      mode,
+    );
     settingsRestored = true;
   }
 
@@ -634,6 +683,7 @@ export async function importScaleCalData(
     savedMeals: input.savedMeals.length,
     foodItems: normalizedFoods.length,
     containers: incomingContainers.length,
+    healthSyncOutbox: incomingOutbox.length,
     goalsRestored: Boolean(input.dailyGoals),
     settingsRestored,
   };

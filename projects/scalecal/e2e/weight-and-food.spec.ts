@@ -769,11 +769,16 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await page.getByRole('button', { name: 'Save Changes' }).click();
     await expect(page.getByText('Prep Chili', { exact: true })).toBeVisible();
 
-    // 3) Update Daily Calorie Goal to 2500 and add custom container ("Glass Meal Box", 310g)
+    // 3) Update all 4 Daily Targets, Light theme, Auto-Lock 5s, custom container, and USDA API key
     await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
-    const calInput = page.locator('input[placeholder="2200"]');
-    await calInput.fill('2500');
+    await page.getByRole('button', { name: 'Light', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-glass-theme', 'quartz');
+    await page.locator('input[placeholder="2200"]').fill('2500');
+    await page.locator('input[placeholder="165"]').fill('190');
+    await page.locator('input[placeholder="220"]').fill('260');
+    await page.locator('input[placeholder="70"]').fill('75');
     await page.getByRole('button', { name: 'Save Targets' }).click();
+    await page.getByRole('button', { name: '5s', exact: true }).click();
 
     await page.getByRole('button', { name: 'Bowls', exact: true }).click();
     await page.locator('input[placeholder*="Container name"]').fill('Glass Meal Box');
@@ -781,10 +786,14 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(page.getByText('Glass Meal Box')).toBeVisible();
 
+    await page.getByRole('button', { name: 'Data', exact: true }).first().click();
+    await page.locator('input[placeholder="DEMO_KEY"]').fill('TEST_USDA_KEY_123');
+    await page.getByRole('button', { name: 'Save Key', exact: true }).click();
+
     // 4) Export Full JSON from Data -> Backup and verify complete backup contents
     await page.getByRole('navigation').getByRole('button', { name: 'Data', exact: true }).click();
     await page.getByRole('button', { name: 'Backup', exact: true }).click();
-    await expect(page.getByText(/1 meals · 1 saved meals/)).toBeVisible();
+    await expect(page.getByText(/1 meals · 1 saved · .* targets \(2500 kcal/)).toBeVisible();
 
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export Full JSON' }).click();
@@ -803,8 +812,14 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
       savedMeals: Array<{ name: string }>;
       foodItems: Array<{ name: string; barcode?: string }>;
       containers: Array<{ name: string; tareGrams: number }>;
-      dailyGoals: { calories: number };
-      settings: { autoLockMs: number };
+      healthSyncOutbox: Array<{ id: string }>;
+      dailyGoals: { calories: number; proteinG: number; carbsG: number; fatG: number };
+      settings: {
+        theme: string;
+        autoLockMs: number;
+        usdaApiKey: string;
+        mealTimeWindows: { breakfastStart: number };
+      };
     };
     expect(parsed.app).toBe('scalecal');
     expect(parsed.schemaVersion).toBe(2);
@@ -816,17 +831,32 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     expect(
       parsed.containers.some((c) => c.name === 'Glass Meal Box' && c.tareGrams === 310),
     ).toBe(true);
-    expect(parsed.dailyGoals.calories).toBe(2500);
-    expect(parsed.settings.autoLockMs).toBeGreaterThan(0);
+    expect(parsed.healthSyncOutbox.length).toBeGreaterThanOrEqual(1);
+    expect(parsed.dailyGoals).toMatchObject({
+      calories: 2500,
+      proteinG: 190,
+      carbsG: 260,
+      fatG: 75,
+    });
+    expect(parsed.settings.theme).toBe('quartz');
+    expect(parsed.settings.autoLockMs).toBe(5000);
+    expect(parsed.settings.usdaApiKey).toBe('TEST_USDA_KEY_123');
+    expect(parsed.settings.mealTimeWindows).toBeDefined();
 
-    // 5) Mutate local state (change goal to 1900 & delete Prep Chili), then Replace All restore
+    // 5) Mutate local state (Dark theme, 1900 kcal, 30s lock, clear USDA key, delete Prep Chili)
     await page.getByRole('button', { name: /Meals \(1\)/ }).click();
     await page.getByTitle('Delete saved meal').first().click();
     await expect(page.getByRole('button', { name: /Meals \(0\)/ })).toBeVisible();
 
     await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Dark', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-glass-theme', 'obsidian');
     await page.locator('input[placeholder="2500"]').fill('1900');
     await page.getByRole('button', { name: 'Save Targets' }).click();
+    await page.getByRole('button', { name: '30s (Default)' }).click();
+    await page.getByRole('button', { name: 'Data', exact: true }).first().click();
+    await page.locator('input[placeholder="DEMO_KEY"]').fill('');
+    await page.getByRole('button', { name: 'Save Key', exact: true }).click();
 
     await page.getByRole('navigation').getByRole('button', { name: 'Data', exact: true }).click();
     await page.getByRole('button', { name: 'Backup', exact: true }).click();
@@ -837,15 +867,22 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await page.getByRole('button', { name: 'Replace All' }).click();
     await page.getByRole('button', { name: 'Import Now' }).click();
 
-    // Confirm everything restored cleanly
+    // Confirm ALL state (data + targets + theme + auto-lock + USDA key) restored live
+    await expect(page.locator('html')).toHaveAttribute('data-glass-theme', 'quartz');
     await expect(page.getByRole('button', { name: /Meals \(1\)/ })).toBeVisible();
     await page.getByRole('button', { name: /Meals \(1\)/ }).click();
     await expect(page.getByText('Prep Chili', { exact: true })).toBeVisible();
 
     await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.locator('input[placeholder="2500"]')).toHaveValue('2500');
+    await expect(page.locator('input[placeholder="190"]')).toHaveValue('190');
+    await expect(page.locator('input[placeholder="260"]')).toHaveValue('260');
+    await expect(page.locator('input[placeholder="75"]')).toHaveValue('75');
+    await expect(page.getByText(/Current:.*5s/i).or(page.locator('input[placeholder="30"]'))).toBeVisible();
     await page.getByRole('button', { name: 'Bowls', exact: true }).click();
     await expect(page.getByText('Glass Meal Box')).toBeVisible();
+    await page.getByRole('button', { name: 'Data', exact: true }).first().click();
+    await expect(page.locator('input[placeholder="DEMO_KEY"]')).toHaveValue('TEST_USDA_KEY_123');
 
     await page.getByRole('navigation').getByRole('button', { name: 'Scale', exact: true }).click();
     await expect(page.getByText("Today's Meals (1)")).toBeVisible();

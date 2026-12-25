@@ -27,6 +27,12 @@ import {
 import type { ScaleDriver } from './domain/scaleDriver';
 import type { FoodItem } from './domain/types';
 import { type BleAutoConnectStatus, WebBleEsn00Driver } from './domain/webBleEsn00Driver';
+import {
+  type GlassTheme,
+  getStoredGlassTheme,
+  setStoredGlassTheme,
+  subscribeGlassTheme,
+} from './domain/themeSettings';
 import { useDbSyncRevision } from './hooks/useDbSyncRevision';
 
 export type AppToastKind = 'success' | 'info' | 'error';
@@ -42,7 +48,6 @@ export type AppNotifyFn = (kind: AppToastKind, title: string, detail?: string) =
 
 type AppTab = 'scale' | 'data' | 'gemini' | 'tools';
 const TAB_ORDER: readonly AppTab[] = ['scale', 'data', 'gemini', 'tools'];
-type GlassTheme = 'obsidian' | 'quartz';
 
 function hasHorizontalScrollableAncestor(el: HTMLElement | null, stopAt: HTMLElement | null): boolean {
   let curr = el;
@@ -56,13 +61,6 @@ function hasHorizontalScrollableAncestor(el: HTMLElement | null, stopAt: HTMLEle
   return false;
 }
 
-const THEME_STORAGE_KEY = 'scalecal_glass_theme';
-
-function getInitialTheme(): GlassTheme {
-  if (typeof localStorage === 'undefined') return 'obsidian';
-  return localStorage.getItem(THEME_STORAGE_KEY) === 'quartz' ? 'quartz' : 'obsidian';
-}
-
 export function App() {
   const [dbReady, setDbReady] = useState(false);
   const [dbNotice, setDbNotice] = useState<{
@@ -71,7 +69,11 @@ export function App() {
   } | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
   const [tab, setTab] = useState<AppTab>('scale');
-  const [glassTheme, setGlassTheme] = useState<GlassTheme>(getInitialTheme);
+  const [glassTheme, setGlassTheme] = useState<GlassTheme>(getStoredGlassTheme);
+  const handleSetTheme = useCallback((next: GlassTheme) => {
+    setStoredGlassTheme(next);
+    setGlassTheme(next);
+  }, []);
   const [drivers, setDrivers] = useState<ScaleDriver[]>([]);
   const driversRef = useRef<ScaleDriver[]>([]);
   driversRef.current = drivers;
@@ -250,10 +252,11 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-glass-theme', glassTheme);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(THEME_STORAGE_KEY, glassTheme);
-    }
   }, [glassTheme]);
+
+  useEffect(() => {
+    return subscribeGlassTheme(setGlassTheme);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -736,7 +739,7 @@ export function App() {
           {tab === 'tools' && (
             <ToolsView
               glassTheme={glassTheme}
-              onSetTheme={setGlassTheme}
+              onSetTheme={handleSetTheme}
               activeBleDriver={activeBleDriver}
               onRetryAutoConnect={() => startOrNudgeAutoReconnect(true)}
             />

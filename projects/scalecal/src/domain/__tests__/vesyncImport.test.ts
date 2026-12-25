@@ -155,7 +155,14 @@ describe('vesyncImport', () => {
         fatG: 75,
       },
       settings: {
+        theme: 'quartz',
         autoLockMs: 999999,
+        usdaApiKey: '  MY_CUSTOM_KEY  ',
+        knownScales: [{ id: 'scale-1', name: 'Kitchen ESN00' }],
+        tareVariants: {
+          'scale-1': { payloadByte: 0x01, writeMode: 'withResponse' },
+          'bad-scale': { payloadByte: 99, writeMode: 'withResponse' },
+        },
         mealTimeWindows: {
           breakfastStart: 5,
           lunchStart: 11,
@@ -163,6 +170,17 @@ describe('vesyncImport', () => {
           dinnerEnd: 22,
         },
       },
+      healthSyncOutbox: [
+        {
+          id: 'hc-1',
+          mealEntryId: 'e1',
+          operation: 'upsert',
+          version: 1,
+          payloadJson: '{"kcal":500}',
+          status: 'pending',
+          createdAt: 1735128000000,
+        },
+      ],
     });
 
     const res = parseNutritionImport(backup);
@@ -177,8 +195,16 @@ describe('vesyncImport', () => {
       expect(res.foodItems[0].barcode).toBe('0123456789012');
       expect(res.containers).toHaveLength(1);
       expect(res.containers[0].name).toBe('Glass Meal Box');
+      expect(res.healthSyncOutbox).toHaveLength(1);
+      expect(res.healthSyncOutbox[0].id).toBe('hc-1');
       expect(res.dailyGoals?.calories).toBe(2500);
+      expect(res.settings?.theme).toBe('quartz');
       expect(res.settings?.autoLockMs).toBe(120_000);
+      expect(res.settings?.usdaApiKey).toBe('MY_CUSTOM_KEY');
+      expect(res.settings?.knownScales).toEqual([{ id: 'scale-1', name: 'Kitchen ESN00' }]);
+      expect(res.settings?.tareVariants).toEqual({
+        'scale-1': { payloadByte: 0x01, writeMode: 'withResponse' },
+      });
       expect(res.settings?.mealTimeWindows?.dinnerStart).toBe(17);
       expect(res.skippedRows).toBe(0);
     }

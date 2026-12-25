@@ -20,13 +20,16 @@ import {
   type MealTimeWindows,
   getStoredMealTimeWindows,
   setStoredMealTimeWindows,
+  subscribeMealTimeWindows,
 } from '../domain/mealTimeWindows';
 import { parseNumericInput, sanitizeNumericInput } from '../domain/numberInput';
 import {
   DEFAULT_AUTO_LOCK_MS,
   getStoredAutoLockMs,
   setStoredAutoLockMs,
+  subscribeAutoLockMs,
 } from '../domain/scaleSettings';
+import { useDbSyncRevision } from '../hooks/useDbSyncRevision';
 import {
   type BleAutoConnectStatus,
   WebBleEsn00Driver,
@@ -50,11 +53,13 @@ export function ToolsView({
   activeBleDriver = null,
   onRetryAutoConnect,
 }: ToolsViewProps) {
-  const goals = useLiveQuery(() => db.dailyGoals.get('default'), []) ?? DEFAULT_GOALS;
-  const containers = useLiveQuery(() => db.containers.toArray(), []) ?? [];
-  const foodItems = useLiveQuery(() => db.foodItems.toArray(), []) ?? [];
+  const dbSyncRev = useDbSyncRevision();
+  const goals = useLiveQuery(() => db.dailyGoals.get('default'), [dbSyncRev]) ?? DEFAULT_GOALS;
+  const containers = useLiveQuery(() => db.containers.toArray(), [dbSyncRev]) ?? [];
+  const foodItems = useLiveQuery(() => db.foodItems.toArray(), [dbSyncRev]) ?? [];
   const outbox =
-    useLiveQuery(() => db.healthSyncOutbox.orderBy('createdAt').reverse().toArray(), []) ?? [];
+    useLiveQuery(() => db.healthSyncOutbox.orderBy('createdAt').reverse().toArray(), [dbSyncRev]) ??
+    [];
 
   // Active tools sub-tab (no outer page scroll)
   const [section, setSection] = useState<'targets' | 'bowls' | 'ble' | 'data'>('targets');
@@ -107,6 +112,30 @@ export function ToolsView({
     setAutoStatus(WebBleEsn00Driver.getAutoConnectStatus());
     return WebBleEsn00Driver.subscribeAutoConnectStatus(setAutoStatus);
   }, []);
+
+  useEffect(() => {
+    const unsubLock = subscribeAutoLockMs((ms) => {
+      setAutoLockMs(ms);
+      setAutoLockSecInput(String(Math.round(ms / 1000)));
+    });
+    const unsubWin = subscribeMealTimeWindows((w) => {
+      setMealWindows(w);
+      setBfStart(String(w.breakfastStart));
+      setBfEnd(String(w.breakfastEnd));
+      setLuStart(String(w.lunchStart));
+      setLuEnd(String(w.lunchEnd));
+      setDiStart(String(w.dinnerStart));
+      setDiEnd(String(w.dinnerEnd));
+    });
+    return () => {
+      unsubLock();
+      unsubWin();
+    };
+  }, []);
+
+  useEffect(() => {
+    setUsdaKeyInput(getStoredUsdaApiKey());
+  }, [dbSyncRev]);
 
   useEffect(() => {
     if (!effectiveBleDriver) {
