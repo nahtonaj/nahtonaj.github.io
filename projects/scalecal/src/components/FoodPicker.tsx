@@ -14,7 +14,7 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
-import { cacheFoodItem, db, linkBarcodeToFoodItem, markFoodItemUsed, safeRandomId } from '../data/db';
+import { cacheFoodItem, db, markFoodItemUsed, safeRandomId } from '../data/db';
 import { normalizeBarcode } from '../domain/barcode';
 import {
   type SearchSourceFilter,
@@ -431,38 +431,41 @@ export function FoodPicker({
   ) {
     if (selectingRef.current) return;
     selectingRef.current = true;
+    const unlockTimer = setTimeout(() => {
+      selectingRef.current = false;
+    }, 1500);
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    const chosenUnit: PortionUnit = meta?.unit ?? (gramsOverride !== undefined ? getFoodBaseUnit(food) : unit);
+    const chosenUnit: PortionUnit =
+      meta?.unit ?? (gramsOverride !== undefined ? getFoodBaseUnit(food) : unit);
     const chosenAmount: number =
       meta?.amount ?? (gramsOverride !== undefined ? gramsOverride : activeAmount);
     const resolvedBaseGrams =
       gramsOverride ?? toBaseAmount(chosenAmount, chosenUnit, food.servingGrams);
+    const barcodeToLink =
+      pendingBarcode && !isVirtualSavedMealFoodId(food.id)
+        ? normalizeBarcode(pendingBarcode)
+        : undefined;
+    const resolvedFood: FoodItem = barcodeToLink
+      ? { ...food, barcode: barcodeToLink }
+      : food;
+    if (barcodeToLink) {
+      setPendingBarcode('');
+    }
     try {
-      let resolvedFood = food;
-      if (pendingBarcode && !isVirtualSavedMealFoodId(food.id)) {
-        resolvedFood = await linkBarcodeToFoodItem(food, pendingBarcode);
-        setPendingBarcode('');
-      } else if (
-        !isVirtualSavedMealFoodId(food.id) &&
-        (food.barcode ||
-          food.source === 'gemini' ||
-          food.source === 'openfoodfacts' ||
-          food.source === 'usda_fdc')
-      ) {
-        await cacheFoodItem(food).catch(() => {});
-      }
-      await onSelectFood(resolvedFood, resolvedBaseGrams, {
-        amount: chosenAmount,
-        unit: chosenUnit,
-      });
+      // Never block UI selection on IndexedDB persistence (prevents permanent freezes if IDB stalls on mobile).
       if (!isVirtualSavedMealFoodId(resolvedFood.id)) {
         void markFoodItemUsed(resolvedFood, resolvedBaseGrams, chosenUnit, chosenAmount).catch(
           () => {},
         );
       }
+      await onSelectFood(resolvedFood, resolvedBaseGrams, {
+        amount: chosenAmount,
+        unit: chosenUnit,
+      });
     } finally {
+      clearTimeout(unlockTimer);
       selectingRef.current = false;
     }
   }
@@ -545,10 +548,18 @@ export function FoodPicker({
       details: normalized.details,
       source: 'custom',
     };
+    let cacheTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await cacheFoodItem(item);
+      await Promise.race([
+        cacheFoodItem(item),
+        new Promise<void>((resolve) => {
+          cacheTimer = setTimeout(resolve, 300);
+        }),
+      ]);
     } catch {
       // Allow selection even if caching fails
+    } finally {
+      if (cacheTimer !== undefined) clearTimeout(cacheTimer);
     }
 
     let selectUnit: PortionUnit;
@@ -642,7 +653,11 @@ export function FoodPicker({
     return (
       <div
         key={`recent-${f.id}`}
-        className="glass-btn flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3"
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          void handleChooseFood(f, previewBaseG, { amount: tapAmount, unit: tapUnit });
+        }}
+        className="glass-btn flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-3"
       >
         <button
           type="button"
@@ -758,7 +773,11 @@ export function FoodPicker({
     return (
       <div
         key={f.id}
-        className="glass-btn flex w-full items-center gap-3 rounded-xl px-3.5 py-3"
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          void handleChooseFood(f, previewBaseG, { amount: tapAmount, unit: tapUnit });
+        }}
+        className="glass-btn flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-3"
       >
         <button
           type="button"

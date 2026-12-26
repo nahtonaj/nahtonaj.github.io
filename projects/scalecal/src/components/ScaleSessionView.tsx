@@ -165,6 +165,8 @@ export function ScaleSessionView({
   const [deltas, setDeltas] = useState<WeightDeltaEvent[]>([]);
   const [autoAssignFood, setAutoAssignFood] = useState<FoodItem | null>(null);
   const [floatingPicker, setFloatingPicker] = useState<FloatingPickerTarget | null>(null);
+  const floatingPickerRef = useRef<FloatingPickerTarget | null>(null);
+  floatingPickerRef.current = floatingPicker;
   const [showRungsSheet, setShowRungsSheet] = useState(false);
   const [showAddRungForm, setShowAddRungForm] = useState(false);
   const [addRungGrams, setAddRungGrams] = useState('100');
@@ -313,9 +315,19 @@ export function ScaleSessionView({
     }
 
     if (res.convertedInitialToInverseStack) {
+      const removedIds = new Set(
+        deltas
+          .filter((d) => d.scaleId === scaleId && d.isInitialPlacement && d.kind === 'unassigned')
+          .map((d) => d.id),
+      );
       setDeltas((prev) =>
         prev.filter((d) => !(d.scaleId === scaleId && d.isInitialPlacement && d.kind === 'unassigned')),
       );
+      const currPicker = floatingPickerRef.current;
+      if (currPicker?.mode === 'delta' && removedIds.has(currPicker.deltaId)) {
+        setFloatingPicker(null);
+        setStatusNotice('Switched to lift-off mode — initial rung cleared.');
+      }
     }
 
     if (res.cancelledLastRemoveDelta) {
@@ -572,6 +584,7 @@ export function ScaleSessionView({
   }, [activeBaseline, containers]);
 
   function assignFoodToDelta(deltaId: string, food: FoodItem) {
+    const target = deltas.find((d) => d.id === deltaId);
     setDeltas((prev) =>
       prev.map((d) => {
         if (d.id !== deltaId) return d;
@@ -591,8 +604,14 @@ export function ScaleSessionView({
       }),
     );
     setFloatingPicker(null);
-    const assigned = deltas.find((d) => d.id === deltaId);
-    void markFoodItemUsed(food, assigned?.consumedGrams);
+    if (target) {
+      const kcal = Math.round((food.kcalPer100g * target.consumedGrams) / 100);
+      setStatusNotice(
+        `Assigned "${food.name.split(',')[0]}" to ${target.consumedGrams}g rung (+${kcal} kcal).`,
+      );
+    } else {
+      setStatusNotice('That rung was removed before assigning food.');
+    }
   }
 
   function removeDelta(deltaId: string) {
@@ -2535,6 +2554,11 @@ export function ScaleSessionView({
           ) : null}
 
           <FoodPicker
+            key={
+              floatingPicker.mode === 'delta'
+                ? `delta-${floatingPicker.deltaId}`
+                : floatingPicker.mode
+            }
             fullHeight
             usingScale
             grams={

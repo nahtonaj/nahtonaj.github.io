@@ -752,7 +752,7 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
     await page.locator('input[placeholder="Barcode"]').fill('088877766655');
     await page.locator('input[placeholder="0"]').first().fill('380');
     await page.getByRole('button', { name: 'Save Food' }).click();
-    await expect(page.getByText('My Whey Isolate')).toBeVisible();
+    await expect(page.getByText('My Whey Isolate', { exact: true })).toBeVisible();
 
     // Log the custom food via Scale -> Weight + Food
     await page.getByRole('navigation').getByRole('button', { name: 'Scale', exact: true }).click();
@@ -886,5 +886,63 @@ test.describe('Weight + Food, Numeric Sanitization, and Meal Logging', () => {
 
     await page.getByRole('navigation').getByRole('button', { name: 'Scale', exact: true }).click();
     await expect(page.getByText("Today's Meals (1)")).toBeVisible();
+  });
+
+  test('assigns food to a rung immediately even if IndexedDB food caching stalls or card padding is tapped', async ({
+    page,
+  }) => {
+    const scale = await installVirtualEsn00(page);
+    await page.goto('/');
+
+    // Connect virtual ESN00 scale and lock a 120g unassigned rung
+    await page.getByRole('button', { name: 'Bluetooth' }).click();
+    await scale.emitPlateau(120, 12, 110);
+    await page.getByRole('button', { name: '+ Lock +120g' }).click();
+    await expect(page.getByRole('button', { name: /Rungs \(1\)/ })).toBeVisible();
+
+    // Inject a stalled IDBObjectStore.prototype.put for foodItems so any blocking await freezes permanently
+    await page.evaluate(() => {
+      const origPut = IDBObjectStore.prototype.put;
+      (window as unknown as { __origIdbPut: typeof origPut }).__origIdbPut = origPut;
+      IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+        if (this.name === 'foodItems') {
+          // Simulate a stuck/stalled IDB write that never fires onsuccess/onerror
+          return {} as IDBRequest<IDBValidKey>;
+        }
+        return origPut.call(this, value, key);
+      };
+    });
+
+    // Open Rungs sheet, assign food to the 120g rung with a barcode/cached item -> must NOT freeze!
+    await page.getByRole('button', { name: /Rungs \(1\)/ }).click();
+    await page.locator('[data-testid^="rung-row-"]').first().click();
+    await page.getByRole('button', { name: 'Assign Food' }).click();
+
+    // Force a barcode item match in local search by switching to Ask AI and pasting a JSON item (or picking any food)
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Chicken Breast');
+    await page.getByRole('button', { name: /Chicken Breast, grilled\/cooked/i }).first().click();
+
+    // Sheet must close immediately and rung must show 198 kcal (120g * 165/100) without freezing
+    await expect(page.getByText('Assign Food to Rung (120g)')).toBeHidden();
+    await expect(page.locator('[data-testid^="rung-row-"]').first()).toContainText('Chicken Breast');
+    await expect(page.locator('[data-testid^="rung-row-"]').first()).toContainText('198 kcal');
+
+    // Re-open picker for a second click (verifies selectingRef was never left stuck true!) and click card padding
+    // Rung row remains expanded after assigning, so click Change Food directly
+    await page.getByRole('button', { name: 'Change Food' }).click();
+    await page.locator('input[placeholder*="Search all DBs"]').fill('Jasmine');
+    const riceCard = page.locator('div.glass-btn', { hasText: 'White Jasmine Rice, cooked' }).first();
+    const box = await riceCard.boundingBox();
+    expect(box).not.toBeNull();
+    // Click right inside the outer left padding edge of the card (dead-zone regression check)
+    await page.mouse.click(box!.x + 4, box!.y + box!.height / 2);
+
+    await expect(page.getByText('Assign Food to Rung (120g)')).toBeHidden();
+    await expect(page.locator('[data-testid^="rung-row-"]').first()).toContainText('White Jasmine Rice');
+
+    // Restore IDBObjectStore.prototype.put cleanly
+    await page.evaluate(() => {
+      IDBObjectStore.prototype.put = (window as unknown as { __origIdbPut: typeof IDBObjectStore.prototype.put }).__origIdbPut;
+    });
   });
 });
