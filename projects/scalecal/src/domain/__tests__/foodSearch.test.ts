@@ -262,4 +262,78 @@ describe('foodSearch', () => {
     const kirklandResults = dedupeAndRankFoods('kirkland strips', [localSeeds, noisyOff]);
     expect(kirklandResults[0]?.food.id).toBe('off-kirkland-strips');
   });
+
+  it('prioritizes recently used relevant items for both empty and typed queries without letting unrelated items intrude', () => {
+    const nowMs = 1_760_000_000_000;
+    const foods: FoodItem[] = [
+      {
+        id: 'usda-white-rice',
+        name: 'White Jasmine Rice, cooked',
+        category: 'Grains',
+        kcalPer100g: 130,
+        protein100g: 2.7,
+        carbs100g: 28.2,
+        fat100g: 0.3,
+        source: 'usda',
+      },
+      {
+        id: 'usda-brown-rice',
+        name: 'Brown Rice, cooked',
+        category: 'Grains',
+        kcalPer100g: 123,
+        protein100g: 2.7,
+        carbs100g: 25.6,
+        fat100g: 1.0,
+        source: 'usda',
+        lastUsedAt: nowMs - 2 * 3_600_000, // 2h ago
+      },
+      {
+        id: 'usda-chicken-breast',
+        name: 'Chicken Breast, grilled/cooked',
+        category: 'Protein',
+        kcalPer100g: 165,
+        protein100g: 31,
+        carbs100g: 0,
+        fat100g: 3.6,
+        source: 'usda',
+      },
+      {
+        id: 'usda-chicken-thigh',
+        name: 'Chicken Thigh, boneless skinless, cooked',
+        category: 'Protein',
+        kcalPer100g: 179,
+        protein100g: 24.8,
+        carbs100g: 0,
+        fat100g: 8.2,
+        source: 'usda',
+      },
+    ];
+
+    const recencyById = new Map<string, number>([
+      ['usda-chicken-thigh', nowMs - 10 * 60_000], // 10m ago via meal history
+      ['usda-chicken-breast', nowMs - 3 * 3_600_000], // 3h ago via meal history
+    ]);
+
+    // Empty query puts most recently used first
+    const browse = dedupeAndRankFoods('', [foods], 10, { recencyById, nowMs });
+    expect(browse.map((r) => r.food.id).slice(0, 3)).toEqual([
+      'usda-chicken-thigh',
+      'usda-brown-rice',
+      'usda-chicken-breast',
+    ]);
+
+    // Query "rice" prioritizes recently used Brown Rice over unused White Jasmine Rice
+    const rice = dedupeAndRankFoods('rice', [foods], 10, { recencyById, nowMs });
+    expect(rice.map((r) => r.food.id)).toEqual(['usda-brown-rice', 'usda-white-rice']);
+
+    // Query "chicken" breaks equal recency tier by exact timestamp (10m ago > 3h ago)
+    const chicken = dedupeAndRankFoods('chicken', [foods], 10, { recencyById, nowMs });
+    expect(chicken.map((r) => r.food.id)).toEqual([
+      'usda-chicken-thigh',
+      'usda-chicken-breast',
+    ]);
+
+    // Unrelated recent item (chicken thigh) must NOT appear in "rice" results
+    expect(rice.map((r) => r.food.id)).not.toContain('usda-chicken-thigh');
+  });
 });

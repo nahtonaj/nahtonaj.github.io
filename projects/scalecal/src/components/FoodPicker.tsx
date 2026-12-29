@@ -236,17 +236,22 @@ export function FoodPicker({
     };
   }, [query, tab, isOnline]);
 
-  const recentFoods = useMemo(
-    () => extractRecentFoods(recentMealEntries, localFoods, 12),
+  const allRecentFoods = useMemo(
+    () => extractRecentFoods(recentMealEntries, localFoods, 200),
     [recentMealEntries, localFoods],
   );
+  const recentFoods = useMemo(() => allRecentFoods.slice(0, 12), [allRecentFoods]);
   const recentFoodIds = useMemo(
     () => new Set(recentFoods.map((r) => r.food.id)),
     [recentFoods],
   );
   const recentById = useMemo(
-    () => new Map(recentFoods.map((r) => [r.food.id, r])),
-    [recentFoods],
+    () => new Map(allRecentFoods.map((r) => [r.food.id, r])),
+    [allRecentFoods],
+  );
+  const recencyById = useMemo(
+    () => new Map(allRecentFoods.map((r) => [r.food.id, r.lastUsedAt])),
+    [allRecentFoods],
   );
 
   const savedMealFoods = useMemo(() => {
@@ -259,16 +264,18 @@ export function FoodPicker({
   }, [savedMeals]);
 
   const rankedAll = useMemo(() => {
-    return dedupeAndRankFoods(query, [savedMealFoods, localFoods, remoteUsda, remoteOff], 50);
-  }, [query, savedMealFoods, localFoods, remoteUsda, remoteOff]);
+    return dedupeAndRankFoods(query, [savedMealFoods, localFoods, remoteUsda, remoteOff], 50, {
+      recencyById,
+    });
+  }, [query, savedMealFoods, localFoods, remoteUsda, remoteOff, recencyById]);
 
   const visibleRanked = useMemo(() => {
     if (sourceFilter === 'recent') {
-      const list = recentFoods.map((r) => r.food);
-      return dedupeAndRankFoods(query, [list], 20);
+      const list = allRecentFoods.map((r) => r.food);
+      return dedupeAndRankFoods(query, [list], 20, { recencyById });
     }
     return rankedAll.filter((r) => matchesSourceFilter(r.food, sourceFilter)).slice(0, 35);
-  }, [rankedAll, sourceFilter, recentFoods, query]);
+  }, [rankedAll, sourceFilter, allRecentFoods, query, recencyById]);
 
   const trimmedQuery = query.trim();
   const topScore = visibleRanked[0]?.score ?? 0;

@@ -48,6 +48,7 @@ import {
   matchesSourceFilter,
 } from '../domain/foodSearch';
 import { scaleDetails } from '../domain/nutrients';
+import { extractRecentFoods } from '../domain/recentFoods';
 import { getSavedMealYieldGrams, savedMealToFoodItem } from '../domain/savedMealPortion';
 import { formatFoodSummaryBasis, formatPortion, getFoodBaseUnit } from '../domain/units';
 import type { FoodItem, MealEntry, PortionUnit, SavedMeal } from '../domain/types';
@@ -246,9 +247,16 @@ export function DataView({
       .slice(0, 60);
   }, [allEntries, mealsQuery]);
 
+  const foodRecencyById = useMemo(() => {
+    const recents = extractRecentFoods(allEntries, foodItems, 200);
+    return new Map(recents.map((r) => [r.food.id, r.lastUsedAt]));
+  }, [allEntries, foodItems]);
+
   const rankedFoods = useMemo(() => {
-    return dedupeAndRankFoods(foodQuery, [foodItems, foodRemoteUsda, foodRemoteOff], 60);
-  }, [foodQuery, foodItems, foodRemoteUsda, foodRemoteOff]);
+    return dedupeAndRankFoods(foodQuery, [foodItems, foodRemoteUsda, foodRemoteOff], 60, {
+      recencyById: foodRecencyById,
+    });
+  }, [foodQuery, foodItems, foodRemoteUsda, foodRemoteOff, foodRecencyById]);
 
   const visibleFoods = useMemo(() => {
     return rankedFoods.filter((r) => matchesSourceFilter(r.food, foodSourceFilter)).slice(0, 45);

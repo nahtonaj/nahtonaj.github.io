@@ -214,6 +214,33 @@ function isTrustedFoodSource(food: FoodItem): boolean {
 interface InternalRankedResult extends RankedFoodResult {
   rawScore: number;
   allTokensMatched: boolean;
+  recencyTs: number;
+}
+
+export interface DedupeAndRankOptions {
+  /** Optional map of foodId -> most recent usage epoch ms (e.g. from meal history). */
+  recencyById?: Map<string, number>;
+  /** Reference epoch ms for deterministic tests (defaults to Date.now()). */
+  nowMs?: number;
+}
+
+function getEffectiveRecencyTs(food: FoodItem, recencyById?: Map<string, number>): number {
+  const fromFood =
+    typeof food.lastUsedAt === 'number' && Number.isFinite(food.lastUsedAt) && food.lastUsedAt > 0
+      ? food.lastUsedAt
+      : 0;
+  const fromMap = recencyById?.get(food.id) ?? 0;
+  return Math.max(fromFood, Number.isFinite(fromMap) && fromMap > 0 ? fromMap : 0);
+}
+
+function recencyPriorityBonus(recencyTs: number, nowMs: number): number {
+  if (recencyTs <= 0) return 0;
+  const ageHours = Math.max(0, (nowMs - recencyTs) / 3_600_000);
+  if (ageHours <= 24) return 14;
+  if (ageHours <= 24 * 3) return 11;
+  if (ageHours <= 24 * 7) return 8;
+  if (ageHours <= 24 * 30) return 5;
+  return 2;
 }
 
 export function expandRemoteSearchQuery(query: string): string {
@@ -225,15 +252,24 @@ export function expandRemoteSearchQuery(query: string): string {
   return expanded.replace(/\s+/g, ' ').trim();
 }
 
-function scoreFoodMatchInternal(query: string, food: FoodItem): InternalRankedResult | null {
+function scoreFoodMatchInternal(
+  query: string,
+  food: FoodItem,
+  options?: DedupeAndRankOptions,
+): InternalRankedResult | null {
+  const nowMs = options?.nowMs ?? Date.now();
+  const recencyTs = getEffectiveRecencyTs(food, options?.recencyById);
+  const recencyBonus = recencyPriorityBonus(recencyTs, nowMs);
+
   const rawQuery = query.trim();
   if (!rawQuery) {
-    const rawScore = 50 + sourcePriorityBonus(food);
+    const rawScore = 50 + sourcePriorityBonus(food) + recencyBonus;
     return {
       food,
       score: Math.min(100, Math.round(rawScore)),
       rawScore,
       allTokensMatched: false,
+      recencyTs,
     };
   }
 
@@ -242,10 +278,24 @@ function scoreFoodMatchInternal(query: string, food: FoodItem): InternalRankedRe
   const normFoodBarcode = normalizeBarcode(food.barcode);
   if (normFoodBarcode && /^\d{4,}$/.test(compactDigits)) {
     if (barcodesMatch(normFoodBarcode, compactDigits)) {
-      return { food, score: 100, rawScore: 1000, matchReason: 'barcode', allTokensMatched: true };
+      return {
+        food,
+        score: 100,
+        rawScore: 1000 + recencyBonus,
+        matchReason: 'barcode',
+        allTokensMatched: true,
+        recencyTs,
+      };
     }
     if (normFoodBarcode.startsWith(compactDigits)) {
-      return { food, score: 94, rawScore: 940, matchReason: 'barcode', allTokensMatched: true };
+      return {
+        food,
+        score: 94,
+        rawScore: 940 + recencyBonus,
+        matchReason: 'barcode',
+        allTokensMatched: true,
+        recencyTs,
+      };
     }
   }
 
@@ -358,13 +408,14 @@ function scoreFoodMatchInternal(query: string, food: FoodItem): InternalRankedRe
   const allTokensMatched =
     qTokens.length > 0 && exactOrPrefixHits >= qTokens.length && !food.macroWarning;
   const trustedExactBoost = allTokensMatched && isTrustedFoodSource(food) ? 18 : 0;
-  const rawScore = score + sourcePriorityBonus(food) + trustedExactBoost;
+  const rawScore = score + sourcePriorityBonus(food) + trustedExactBoost + recencyBonus;
   return {
     food,
     score: Math.min(100, Math.round(rawScore)),
     rawScore,
     matchReason: reason,
     allTokensMatched,
+    recencyTs,
   };
 }
 
@@ -395,12 +446,13 @@ export function matchesSourceFilter(food: FoodItem, filter: SearchSourceFilter):
 
 /**
  * Deduplicates foods across local/saved/remote lists (preferring earlier lists)
- * and ranks matches using exact, prefix, fuzzy, and semantic culinary scoring.
+ * and ranks matches using exact, prefix, fuzzy, semantic, source trust, and recency scoring.
  */
 export function dedupeAndRankFoods(
   query: string,
   lists: FoodItem[][],
   limit = 40,
+  options?: DedupeAndRankOptions,
 ): RankedFoodResult[] {
   const seenIds = new Set<string>();
   const seenBarcodes = new Set<string>();
@@ -422,22 +474,32 @@ export function dedupeAndRankFoods(
     }
   }
 
+  const nowMs = options?.nowMs ?? Date.now();
   const trimmed = query.trim();
   if (!trimmed) {
     return merged
-      .sort((a, b) => sourcePriorityBonus(b) - sourcePriorityBonus(a))
+      .map((food) => {
+        const recencyTs = getEffectiveRecencyTs(food, options?.recencyById);
+        const bonus = sourcePriorityBonus(food) + recencyPriorityBonus(recencyTs, nowMs);
+        return { food, recencyTs, bonus };
+      })
+      .sort((a, b) => {
+        if (b.recencyTs !== a.recencyTs) return b.recencyTs - a.recencyTs;
+        return b.bonus - a.bonus;
+      })
       .slice(0, limit)
-      .map((food) => ({ food, score: 50 + sourcePriorityBonus(food) }));
+      .map(({ food, bonus }) => ({ food, score: Math.min(100, Math.round(50 + bonus)) }));
   }
 
   const ranked: InternalRankedResult[] = [];
   for (const food of merged) {
-    const hit = scoreFoodMatchInternal(trimmed, food);
+    const hit = scoreFoodMatchInternal(trimmed, food, options);
     if (hit) ranked.push(hit);
   }
 
   ranked.sort((a, b) => {
     if (b.rawScore !== a.rawScore) return b.rawScore - a.rawScore;
+    if (b.recencyTs !== a.recencyTs) return b.recencyTs - a.recencyTs;
     return sourcePriorityBonus(b.food) - sourcePriorityBonus(a.food);
   });
 
