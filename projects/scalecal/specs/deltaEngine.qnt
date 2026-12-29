@@ -128,7 +128,7 @@ module deltaEngine {
   }
 
   action liftBowlOff: bool = all {
-    effectiveMode(mode, autoLockedMode) == "additive",
+    effectiveMode(mode, autoLockedMode) != "inverse",
     hasBaseline,
     engineState == "IDLE",
     plateauG > 15,
@@ -201,6 +201,9 @@ module deltaEngine {
         engineState' = "IDLE",
         plateauG' = 0,
         preLiftG' = 0,
+        autoLockedMode' = autoLockedMode,
+        hasInitialPlacement' = false,
+        baselineG' = baselineG,
         rungs' = rungs,
       } else if (w - preLiftG >= MIN_DELTA) all {
         val addRung = { direction: "add", grams: w - preLiftG, fromG: preLiftG, toG: w, leg: tareLeg, initial: false }
@@ -208,22 +211,39 @@ module deltaEngine {
           engineState' = "IDLE",
           plateauG' = w,
           preLiftG' = 0,
+          autoLockedMode' = if (mode == "auto" and autoLockedMode == "none") "additive" else autoLockedMode,
+          hasInitialPlacement' = false,
+          baselineG' = baselineG,
           rungs' = rungs.append(addRung),
+        }
+      } else if (preLiftG - w >= MIN_DELTA and mode == "auto" and autoLockedMode == "none") all {
+        val remRung = { direction: "remove", grams: preLiftG - w, fromG: preLiftG, toG: w, leg: tareLeg, initial: false }
+        val baseList = if (hasInitialPlacement)
+          rungs.select(r => not(r.initial and r.leg == tareLeg))
+        else rungs
+        all {
+          engineState' = "IDLE",
+          plateauG' = w,
+          preLiftG' = 0,
+          autoLockedMode' = "inverse",
+          hasInitialPlacement' = false,
+          baselineG' = if (hasInitialPlacement) preLiftG else baselineG,
+          rungs' = baseList.append(remRung),
         }
       } else all {
         engineState' = "IDLE",
         plateauG' = w,
         preLiftG' = 0,
+        autoLockedMode' = autoLockedMode,
+        hasInitialPlacement' = hasInitialPlacement,
+        baselineG' = baselineG,
         rungs' = rungs,
       },
       mode' = mode,
-      autoLockedMode' = autoLockedMode,
       hasBaseline' = hasBaseline,
-      hasInitialPlacement' = false,
       hasTaredAnchor' = hasTaredAnchor,
       anchoredAfterReset' = false,
       tareLeg' = tareLeg,
-      baselineG' = baselineG,
       hasDip' = false,
       dipFromG' = 0,
       dipTroughG' = 0,
@@ -463,7 +483,7 @@ module deltaEngine {
     tareLeg' = tareLeg,
     baselineG' = baselineG,
     plateauG' = plateauG,
-    preLiftG' = preLiftG,
+    preLiftG' = 0,
     rungs' = rungs,
   }
 
@@ -524,7 +544,7 @@ module deltaEngine {
     mode == "inverse" implies rungs.foldl(true, (ok, r) => ok and r.direction == "remove")
 
   val invLiftSuspendedOnlyAdditive: bool =
-    engineState == "LIFT_SUSPENDED" implies effectiveMode(mode, autoLockedMode) == "additive"
+    engineState == "LIFT_SUSPENDED" implies effectiveMode(mode, autoLockedMode) != "inverse"
 
   val invDisconnectedClearsDip: bool =
     engineState == "DISCONNECTED" implies not(hasDip)
@@ -680,5 +700,21 @@ module deltaEngine {
         rungs.length() == 1 and
         rungs[0].direction == "remove" and
         rungs[0].grams == 140
+      )
+
+  run autoBowlLiftAddFoodTest =
+    initWithMode("auto")
+      .then(settlePlateau(200))
+      .then(liftBowlOff)
+      .then(settlePlateau(320))
+      .expect(
+        autoLockedMode == "additive" and
+        rungs.length() == 2 and
+        rungs[0].direction == "add" and
+        rungs[0].grams == 200 and
+        rungs[0].initial and
+        rungs[1].direction == "add" and
+        rungs[1].grams == 120 and
+        plateauG == 320
       )
 }

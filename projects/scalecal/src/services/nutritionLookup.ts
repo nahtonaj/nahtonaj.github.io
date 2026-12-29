@@ -120,14 +120,34 @@ export function parseGramsFromQuantityText(text: string): number | undefined {
   return convertUnitToGrams(amount, directMatch[2]);
 }
 
+export function cleanOpenFoodFactsBrand(rawBrands: unknown): string | undefined {
+  const firstRaw =
+    typeof rawBrands === 'string'
+      ? rawBrands.split(',')[0]
+      : Array.isArray(rawBrands)
+        ? rawBrands.find((b) => typeof b === 'string' && b.trim())
+        : undefined;
+  if (typeof firstRaw !== 'string') return undefined;
+  const trimmed = firstRaw.trim();
+  if (!trimmed) return undefined;
+  const withoutPrefix = trimmed.replace(/^[a-z]{2,3}:/i, '').trim();
+  if (!withoutPrefix) return undefined;
+  // Convert hyphenated lowercase taxonomy slugs (e.g. "ashfield-farm") into readable text
+  if (/^[a-z0-9-]+$/.test(withoutPrefix) && withoutPrefix.includes('-') && withoutPrefix.length > 5) {
+    return withoutPrefix
+      .split('-')
+      .filter(Boolean)
+      .map((part) => part[0].toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+  return withoutPrefix;
+}
+
 export function parseOpenFoodFactsProduct(raw: Record<string, unknown>): FoodItem | null {
   const rawName = typeof raw.product_name === 'string' ? raw.product_name.trim() : '';
   if (!rawName) return null;
 
-  const brand =
-    typeof raw.brands === 'string' && raw.brands.trim()
-      ? raw.brands.split(',')[0].trim()
-      : undefined;
+  const brand = cleanOpenFoodFactsBrand(raw.brands);
   const code =
     typeof raw.code === 'string'
       ? raw.code.trim()
@@ -371,7 +391,12 @@ async function lookupBarcodeUsdaFdc(
   if (!resp.ok) {
     return null;
   }
-  const data = (await resp.json()) as { foods?: unknown[] };
+  let data: { foods?: unknown[] };
+  try {
+    data = (await resp.json()) as { foods?: unknown[] };
+  } catch {
+    return null;
+  }
   const rawFoods = Array.isArray(data.foods) ? data.foods : [];
   for (const f of rawFoods) {
     if (!f || typeof f !== 'object') continue;
@@ -689,7 +714,12 @@ export async function searchUsdaFdc(query: string, apiKey?: string): Promise<Foo
     throw new Error(`USDA FoodData Central returned HTTP ${resp.status}`);
   }
 
-  const data = (await resp.json()) as { foods?: unknown[] };
+  let data: { foods?: unknown[] };
+  try {
+    data = (await resp.json()) as { foods?: unknown[] };
+  } catch {
+    throw new Error('USDA FoodData Central returned an unreadable response (likely rate-limited).');
+  }
   const rawFoods = Array.isArray(data.foods) ? data.foods : [];
   const results: FoodItem[] = [];
   for (const f of rawFoods) {

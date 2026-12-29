@@ -141,7 +141,10 @@ export function computeLadderRungs(
       : effectiveMode === 'inverse'
         ? liveDiff <= -2
         : Math.abs(liveDiff) >= 2;
-  const showGhost = (engineState === 'CHANGING' || engineState === 'SETTLING') && directionMatches;
+  const isReturningFromLift = engineState === 'LIFT_SUSPENDED' && liveGrams > 3;
+  const showGhost =
+    (engineState === 'CHANGING' || engineState === 'SETTLING' || isReturningFromLift) &&
+    directionMatches;
 
   if (showGhost) {
     const ghostBaseVisualG = restartedAtZero ? 0 : runningVisualG;
@@ -173,7 +176,7 @@ export function computeLiveActiveDeltaGrams(
   if (
     anchorGrams === null ||
     engineState === 'DISCONNECTED' ||
-    engineState === 'LIFT_SUSPENDED' ||
+    (engineState === 'LIFT_SUSPENDED' && currentGrams <= 3) ||
     !Number.isFinite(currentGrams) ||
     !Number.isFinite(anchorGrams)
   ) {

@@ -54,9 +54,9 @@ function feedPlateau(
 }
 
 describe('DeltaEngine', () => {
-  it('defaults to 30s plateau auto-lock (including first placement) and 45s lift grace timeout, and supports live setConfig', () => {
+  it('defaults to 30s plateau auto-lock (including first placement) and 10m lift grace timeout, and supports live setConfig', () => {
     expect(DEFAULT_DELTA_CONFIG.stableHoldMs).toBe(30000);
-    expect(DEFAULT_DELTA_CONFIG.liftGraceMs).toBe(45000);
+    expect(DEFAULT_DELTA_CONFIG.liftGraceMs).toBe(600000);
 
     // 1) Direct initial 200g placement on a fresh engine does NOT fast-lock at 800ms
     const directEngine = new DeltaEngine('auto');
@@ -115,11 +115,11 @@ describe('DeltaEngine', () => {
     expect(at30s?.emittedDelta?.direction).toBe('add');
     expect(at30s?.emittedDelta?.consumedGrams).toBe(100);
 
-    // Bowl lifted to 0g holds for 44s and resets only after 45s liftGraceMs
+    // Bowl lifted to 0g holds through cooking prep (e.g. 5m) and resets only after 10m liftGraceMs
     const lift = feedPlateau(engine, 0, 66000, 6, 100);
     expect(lift.lastResult.state).toBe('LIFT_SUSPENDED');
-    expect(engine.tick(106000)).toBeNull(); // still within 45s lift grace
-    const expired = engine.tick(112000);
+    expect(engine.tick(366000)).toBeNull(); // still within 10m lift grace
+    const expired = engine.tick(667000);
     expect(expired?.state).toBe('IDLE');
 
     // Configurable auto-lock via setConfig works live
@@ -507,8 +507,11 @@ describe('DeltaEngine', () => {
     expect(ret.state).toBe('LIFT_SUSPENDED');
     expect(ret.emittedDelta).toBeUndefined();
 
-    // Wait past 350ms quiet + 800ms stableHoldMs -> tick() resumes and locks +60g
-    expect(engine.tick(3050)).toBeNull();
+    // Wait past 350ms quiet + 800ms stableHoldMs -> tick() reports progress and then locks +60g
+    const mid = engine.tick(3050);
+    expect(mid?.state).toBe('LIFT_SUSPENDED');
+    expect(mid?.settleProgress).toBeGreaterThan(0);
+    expect(mid?.emittedDelta).toBeUndefined();
     const locked = engine.tick(3500);
     expect(locked?.resumedFromLift).toBe(true);
     expect(locked?.emittedDelta?.direction).toBe('add');
@@ -560,5 +563,96 @@ describe('DeltaEngine', () => {
     expect(liftOff.emitted?.direction).toBe('remove');
     expect(liftOff.emitted?.consumedGrams).toBe(140);
     expect(liftOff.lastResult.resolvedMode).toBe('inverse');
+  });
+
+  it('tracks bowl lift-off to add food in unlocked auto mode and emits only the added weight', () => {
+    const engine = makeFastEngine('auto');
+
+    // Place empty 200g bowl (auto mode still unlocked)
+    const bowl = feedPlateau(engine, 200, 0);
+    expect(bowl.emitted?.consumedGrams).toBe(200);
+    expect(bowl.emitted?.isInitialPlacement).toBe(true);
+    expect(engine.getResolvedAutoMode()).toBeNull();
+
+    // Lift bowl completely off scale (0g) and take 2 minutes adding food off the scale
+    const lift = feedPlateau(engine, 0, 2000, 6, 100);
+    expect(lift.lastResult.state).toBe('LIFT_SUSPENDED');
+    expect(lift.emitted).toBeUndefined();
+    expect(engine.tick(122000)).toBeNull(); // still suspended after 2 min (< 10m liftGraceMs)
+
+    // Return bowl with 150g of food added (350g total) -> must emit +150g, NOT +350g!
+    const returningStart = engine.ingest({
+      scaleId: 's1',
+      timestampMs: 123000,
+      weightGrams: 350,
+      rawUnit: 'g',
+      isStable: true,
+    });
+    expect(returningStart.state).toBe('LIFT_SUSPENDED');
+    const midReturn = engine.tick(123500);
+    expect(midReturn?.state).toBe('LIFT_SUSPENDED');
+    expect(midReturn?.settleProgress).toBeGreaterThan(0);
+
+    const locked = engine.tick(123900);
+    expect(locked?.resumedFromLift).toBe(true);
+    expect(locked?.emittedDelta?.direction).toBe('add');
+    expect(locked?.emittedDelta?.fromPlateauG).toBe(200);
+    expect(locked?.emittedDelta?.toPlateauG).toBe(350);
+    expect(locked?.emittedDelta?.consumedGrams).toBe(150);
+    expect(locked?.resolvedMode).toBe('additive');
+    expect(engine.getEffectiveMode()).toBe('additive');
+  });
+
+  it('handles unlocked auto lift-off returning same weight or lighter weight accurately', () => {
+    // Same weight returned -> silent resume, stays unlocked
+    const sameEngine = makeFastEngine('auto');
+    feedPlateau(sameEngine, 200, 0);
+    const lift1 = feedPlateau(sameEngine, 0, 2000, 6, 100);
+    expect(lift1.lastResult.state).toBe('LIFT_SUSPENDED');
+    const sameBack = feedPlateau(sameEngine, 200, 4000);
+    expect(sameBack.resumedFromLift).toBe(true);
+    expect(sameBack.emitted).toBeUndefined();
+    expect(sameEngine.getResolvedAutoMode()).toBeNull();
+
+    // Lighter weight returned -> converts initial placement into inverse stack (-140g)
+    const lighterEngine = makeFastEngine('auto');
+    const initPlate = feedPlateau(lighterEngine, 650, 0);
+    expect(initPlate.emitted?.isInitialPlacement).toBe(true);
+    const lift2 = feedPlateau(lighterEngine, 0, 2000, 6, 100);
+    expect(lift2.lastResult.state).toBe('LIFT_SUSPENDED');
+    const lighterBack = feedPlateau(lighterEngine, 510, 4000);
+    expect(lighterBack.resumedFromLift).toBe(true);
+    expect(lighterBack.convertedInitialToInverseStack).toBe(true);
+    expect(lighterBack.emitted?.direction).toBe('remove');
+    expect(lighterBack.emitted?.consumedGrams).toBe(140);
+    expect(lighterBack.lastResult.resolvedMode).toBe('inverse');
+    expect(lighterEngine.getBaselineG()).toBe(650);
+  });
+
+  it('preserves additive bowl weight across a 2-minute lift off the scale and clears lift state on disconnect', () => {
+    const engine = makeFastEngine('additive');
+    feedPlateau(engine, 200, 0);
+    const lift = feedPlateau(engine, 0, 2000, 6, 100);
+    expect(lift.lastResult.state).toBe('LIFT_SUSPENDED');
+    expect(engine.tick(122000)).toBeNull();
+
+    const back = feedPlateau(engine, 350, 123000);
+    expect(back.emitted?.direction).toBe('add');
+    expect(back.emitted?.consumedGrams).toBe(150);
+
+    // Lift again and disconnect -> wake up at 0g does NOT carry stale lift state
+    feedPlateau(engine, 0, 126000, 6, 100);
+    engine.ingest({
+      scaleId: 's1',
+      timestampMs: 127000,
+      weightGrams: 0,
+      rawUnit: 'g',
+      isStable: false,
+      isDiscontinuity: true,
+    });
+    const wake = feedPlateau(engine, 0, 128000);
+    expect(wake.reanchoredAfterDisconnect).toBe(true);
+    expect(wake.emitted).toBeUndefined();
+    expect(engine.getCurrentPlateauG()).toBe(0);
   });
 });

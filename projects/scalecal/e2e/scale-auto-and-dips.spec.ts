@@ -177,6 +177,20 @@ test.describe('Scale Mode: Macro Remainders, Configurable 30s Auto-Lock, Non-Cle
     await scale.emitWeight(0, true);
     await expect(page.getByRole('button', { name: 'Auto', exact: true })).toBeVisible();
 
+    // 0) Auto mode bowl-lift BEFORE locking direction: place 200g bowl -> take off (0g) -> put back 350g -> locks +150g (NOT +350g)
+    await scale.emitPlateau(200);
+    await expect(page.getByRole('button', { name: /Rungs \(1\)/ })).toBeVisible();
+    await scale.emitPlateau(0, 6, 100);
+    await expect(page.getByText('Bowl Lifted').first()).toBeVisible();
+    await scale.emitPlateau(350, 12, 110);
+    await expect(page.getByRole('button', { name: 'Auto +' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Rungs \(2\)/ })).toBeVisible();
+    await expect(page.locator('[data-testid^="primary-rung-row-"]').nth(1)).toContainText('+150g');
+
+    await page.getByRole('button', { name: 'Reset scale session' }).click();
+    await scale.emitWeight(0, true);
+    await expect(page.getByRole('button', { name: 'Auto', exact: true })).toBeVisible();
+
     // 1) Auto -> Add (+) lock at configured 1s delay (first placement = Rung 1)
     await scale.emitPlateau(200);
     await expect(page.getByRole('button', { name: /Rungs \(1\)/ })).toBeVisible();

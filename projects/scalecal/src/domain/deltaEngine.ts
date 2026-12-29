@@ -20,7 +20,7 @@ export const DEFAULT_DELTA_CONFIG: DeltaEngineConfig = {
   minDeltaG: 2.0,
   minDipHoldMs: 250,
   zeroThresholdG: 3.0,
-  liftGraceMs: 45000,
+  liftGraceMs: 600000,
   putBackToleranceG: 3.0,
 };
 
@@ -347,6 +347,8 @@ export class DeltaEngine {
       this.disconnected = true;
       this.window = [];
       this.clearSettle();
+      this.liftSuspendedAtMs = null;
+      this.preLiftPlateauG = null;
       this.dipTracker = null;
       this.lastSample = null;
       this.state = 'DISCONNECTED';
@@ -399,9 +401,10 @@ export class DeltaEngine {
 
     const effectiveMode = this.getEffectiveMode();
 
-    // Immediate lift-off detection in additive mode (or auto locked to additive) when bowl is picked up off scale
+    // Immediate lift-off detection in additive or unlocked auto mode when bowl is picked up off scale
+    // so adding food away from the pan emits only the added weight when returned.
     if (
-      effectiveMode === 'additive' &&
+      (effectiveMode === 'additive' || effectiveMode === 'auto') &&
       this.state !== 'LIFT_SUSPENDED' &&
       !this.disconnected &&
       this.currentPlateauG !== null &&
@@ -540,11 +543,13 @@ export class DeltaEngine {
         this.state = 'SETTLING';
       }
       const progress = Math.max(0, Math.min(1, elapsedHold / Math.max(1, holdMs)));
+      const showReturnProgress =
+        this.state === 'LIFT_SUSPENDED' && plateauG > this.config.zeroThresholdG;
       return this.buildResult({
         state: this.state,
         baselineG: this.baselineG,
         currentPlateauG: this.currentPlateauG,
-        settleProgress: this.state === 'SETTLING' ? progress : 0,
+        settleProgress: this.state === 'SETTLING' || showReturnProgress ? progress : 0,
       });
     }
 
@@ -580,10 +585,17 @@ export class DeltaEngine {
         }
         const settleStart =
           this.settleStartMs ?? this.startSettle(this.lastSample.ts, this.lastSample.g);
-        if (nowMs - settleStart >= this.getHoldMsForCurrentTransition(this.lastSample.g)) {
+        const holdMs = this.getHoldMsForCurrentTransition(this.lastSample.g);
+        const elapsedHold = nowMs - settleStart;
+        if (elapsedHold >= holdMs) {
           return this.finalizePlateau(this.lastSample.scaleId, nowMs, this.lastSample.g);
         }
-        return null;
+        return this.buildResult({
+          state: 'LIFT_SUSPENDED',
+          baselineG: this.baselineG,
+          currentPlateauG: this.currentPlateauG,
+          settleProgress: Math.max(0, Math.min(1, elapsedHold / Math.max(1, holdMs))),
+        });
       }
       if (
         this.liftSuspendedAtMs !== null &&
@@ -698,9 +710,14 @@ export class DeltaEngine {
       this.liftSuspendedAtMs = null;
       this.preLiftPlateauG = null;
       this.currentPlateauG = plateauG;
+      this.anchoredAfterReset = false;
       this.state = 'IDLE';
 
       if (netDelta >= this.config.minDeltaG) {
+        if (this.mode === 'auto' && this.autoLockedMode === null) {
+          this.autoLockedMode = 'additive';
+          this.hasInitialPlacement = false;
+        }
         return this.buildResult({
           state: this.state,
           baselineG: this.baselineG,
@@ -715,6 +732,37 @@ export class DeltaEngine {
             deltaG: netDelta,
             consumedGrams: netDelta,
             direction: 'add',
+          },
+        });
+      }
+
+      if (
+        netDelta <= -this.config.minDeltaG &&
+        this.mode === 'auto' &&
+        this.autoLockedMode === null
+      ) {
+        const converted = this.hasInitialPlacement;
+        this.autoLockedMode = 'inverse';
+        this.hasInitialPlacement = false;
+        if (converted) {
+          this.baselineG = prev;
+        }
+        const absG = Math.round(Math.abs(netDelta) * 10) / 10;
+        return this.buildResult({
+          state: this.state,
+          baselineG: this.baselineG,
+          currentPlateauG: this.currentPlateauG,
+          settleProgress: 1,
+          resumedFromLift: true,
+          convertedInitialToInverseStack: converted || undefined,
+          emittedDelta: {
+            scaleId,
+            timestampMs: ts,
+            fromPlateauG: prev,
+            toPlateauG: plateauG,
+            deltaG: netDelta,
+            consumedGrams: absG,
+            direction: 'remove',
           },
         });
       }

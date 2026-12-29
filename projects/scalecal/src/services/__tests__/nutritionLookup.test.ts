@@ -13,6 +13,7 @@ vi.mock('../../data/db', () => ({
 
 import {
   checkMacroConsistency,
+  cleanOpenFoodFactsBrand,
   convertUnitToGrams,
   lookupBarcodeOpenFoodFacts,
   parseGramsFromQuantityText,
@@ -328,6 +329,28 @@ describe('nutritionLookup parsers', () => {
       servingBaseAmount: 60,
     });
     expect(unchanged.repaired).toBe(false);
+  });
+
+  it('strips Open Food Facts taxonomy prefixes (xx:, en:) from brands', () => {
+    expect(cleanOpenFoodFactsBrand('xx:kirkland')).toBe('kirkland');
+    expect(cleanOpenFoodFactsBrand('xx:ashfield-farm,xx:aldi')).toBe('Ashfield Farm');
+    expect(cleanOpenFoodFactsBrand('en:nature-valley')).toBe('Nature Valley');
+    expect(cleanOpenFoodFactsBrand(['xx:chobani'])).toBe('chobani');
+
+    const item = parseOpenFoodFactsProduct({
+      code: '009661999999',
+      product_name: 'Boneless Chicken Breasts',
+      brands: 'xx:butcher-s-speciality',
+      serving_size: '112 g',
+      nutriments: {
+        'energy-kcal_100g': 115,
+        proteins_100g: 22,
+        carbohydrates_100g: 0,
+        fat_100g: 3,
+      },
+    });
+    expect(item?.brand).toBe('Butcher S Speciality');
+    expect(item?.name).toBe('Butcher S Speciality — Boneless Chicken Breasts');
   });
 });
 

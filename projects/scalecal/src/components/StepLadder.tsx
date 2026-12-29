@@ -129,7 +129,9 @@ export function StepLadder({
   );
 
   const hasActiveGhost =
-    (engineState === 'CHANGING' || engineState === 'SETTLING') &&
+    (engineState === 'CHANGING' ||
+      engineState === 'SETTLING' ||
+      (engineState === 'LIFT_SUSPENDED' && liveGrams > 3)) &&
     Math.abs(liveGrams - (currentPlateauG ?? baselineG ?? 0)) >= 2;
   const emptyAfterBase =
     (baselineG === null || baselineG <= 0.5) && lockedDeltas.length === 0 && !hasActiveGhost;
@@ -362,7 +364,7 @@ export function StepLadder({
       {showGhost && (
         <div className="flex items-center gap-2 px-1">
           <span className="font-mono text-xs" style={{ color: 'var(--glass-muted)' }}>
-            {engineState === 'SETTLING'
+            {engineState === 'SETTLING' || (engineState === 'LIFT_SUSPENDED' && liveGrams > 3)
               ? autoLockMs >= 2000
                 ? `Auto-locking in ${Math.max(1, Math.ceil(((1 - settleProgress) * autoLockMs) / 1000))}s...`
                 : 'Locking rung...'

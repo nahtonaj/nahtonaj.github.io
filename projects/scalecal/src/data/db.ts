@@ -7,7 +7,11 @@ import { getStoredAutoLockMs, setStoredAutoLockMs } from '../domain/scaleSetting
 import { getStoredGlassTheme, setStoredGlassTheme } from '../domain/themeSettings';
 import type { ScaleCalBackupPayload, ScaleCalBackupSettings } from '../domain/vesyncImport';
 import { exportBleScaleConfigs, importBleScaleConfigs } from '../domain/webBleEsn00Driver';
-import { getStoredUsdaApiKey, setStoredUsdaApiKey } from '../services/nutritionLookup';
+import {
+  cleanOpenFoodFactsBrand,
+  getStoredUsdaApiKey,
+  setStoredUsdaApiKey,
+} from '../services/nutritionLookup';
 import type {
   ContainerPreset,
   DailyGoals,
@@ -24,6 +28,7 @@ const DB_SYNC_CHANNEL_NAME = 'scalecal-db-sync';
 const DB_SYNC_STORAGE_KEY = 'scalecal_db_sync_ts';
 const UNIT_MACRO_REPAIR_KEY = 'scalecal_unit_macro_repair_v1';
 const SEED_SERVING_BACKFILL_KEY = 'scalecal_seed_serving_backfill_v1';
+const SEED_ACCURACY_BACKFILL_KEY = 'scalecal_seed_accuracy_backfill_v2';
 
 const dbChangeListeners = new Set<() => void>();
 let syncChannel: BroadcastChannel | null = null;
@@ -330,6 +335,46 @@ export async function ensureSeeded(timeoutMs = 8000, forceRetry = false): Promis
         }
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem(SEED_SERVING_BACKFILL_KEY, '1');
+        }
+      }
+
+      // One-time backfill of raw/dry USDA seed entries, egg label clarification, and OFF brand cleanup
+      const seedAccuracyBackfilled =
+        typeof localStorage !== 'undefined' &&
+        localStorage.getItem(SEED_ACCURACY_BACKFILL_KEY) === '1';
+      if (!seedAccuracyBackfilled) {
+        const allFoods = await db.foodItems.toArray();
+        const existingMap = new Map(allFoods.map((f) => [f.id, f]));
+        const toPatch: FoodItem[] = [];
+        for (const seed of SEED_FOOD_ITEMS) {
+          const curr = existingMap.get(seed.id);
+          if (!curr) {
+            toPatch.push(seed);
+          } else if (seed.id === 'usda-egg' && curr.name === 'Whole Egg, raw or boiled') {
+            toPatch.push({ ...curr, name: seed.name });
+          }
+        }
+        for (const f of allFoods) {
+          if (f.source !== 'openfoodfacts') continue;
+          const hasPrefixedBrand =
+            (f.brand && /^[a-z]{2,3}:/i.test(f.brand)) || /^[a-z]{2,3}:/i.test(f.name);
+          if (!hasPrefixedBrand) continue;
+          const cleanedBrand = f.brand ? cleanOpenFoodFactsBrand(f.brand) : undefined;
+          const cleanedName = f.name.replace(/^[a-z]{2,3}:([^—]+?)(\s+—\s+)/i, (_m, b, sep) => {
+            const cb = cleanOpenFoodFactsBrand(b);
+            return cb ? `${cb}${sep}` : '';
+          });
+          toPatch.push({
+            ...f,
+            brand: cleanedBrand,
+            name: cleanedName || f.name,
+          });
+        }
+        if (toPatch.length > 0) {
+          await db.foodItems.bulkPut(toPatch);
+        }
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(SEED_ACCURACY_BACKFILL_KEY, '1');
         }
       }
     })().catch((err) => {

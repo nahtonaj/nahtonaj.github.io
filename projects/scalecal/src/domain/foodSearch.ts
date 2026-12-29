@@ -187,16 +187,33 @@ function isFuzzyTokenMatch(qTok: string, candTok: string): { matched: boolean; w
 function sourcePriorityBonus(food: FoodItem): number {
   let bonus = 0;
   if (isVirtualSavedMealFoodId(food.id) || food.source === 'custom' || food.source === 'gemini') {
-    bonus = 4;
+    bonus = 12;
   } else if (food.source === 'usda') {
-    bonus = 3;
+    bonus = 10;
   } else if (food.source === 'usda_fdc') {
-    bonus = 1;
+    bonus = 4;
+  } else if (food.source === 'openfoodfacts' && !food.brand) {
+    // Unbranded crowd-sourced OFF entries are frequently incomplete/dry/raw duplicates
+    bonus = -6;
   }
   if (food.macroWarning) {
-    bonus -= 6;
+    bonus -= 12;
   }
   return bonus;
+}
+
+function isTrustedFoodSource(food: FoodItem): boolean {
+  return (
+    isVirtualSavedMealFoodId(food.id) ||
+    food.source === 'usda' ||
+    food.source === 'custom' ||
+    food.source === 'gemini'
+  );
+}
+
+interface InternalRankedResult extends RankedFoodResult {
+  rawScore: number;
+  allTokensMatched: boolean;
 }
 
 export function expandRemoteSearchQuery(query: string): string {
@@ -208,10 +225,16 @@ export function expandRemoteSearchQuery(query: string): string {
   return expanded.replace(/\s+/g, ' ').trim();
 }
 
-export function scoreFoodMatch(query: string, food: FoodItem): RankedFoodResult | null {
+function scoreFoodMatchInternal(query: string, food: FoodItem): InternalRankedResult | null {
   const rawQuery = query.trim();
   if (!rawQuery) {
-    return { food, score: 50 + sourcePriorityBonus(food) };
+    const rawScore = 50 + sourcePriorityBonus(food);
+    return {
+      food,
+      score: Math.min(100, Math.round(rawScore)),
+      rawScore,
+      allTokensMatched: false,
+    };
   }
 
   const normQuery = normalizeText(rawQuery);
@@ -219,10 +242,10 @@ export function scoreFoodMatch(query: string, food: FoodItem): RankedFoodResult 
   const normFoodBarcode = normalizeBarcode(food.barcode);
   if (normFoodBarcode && /^\d{4,}$/.test(compactDigits)) {
     if (barcodesMatch(normFoodBarcode, compactDigits)) {
-      return { food, score: 100, matchReason: 'barcode' };
+      return { food, score: 100, rawScore: 1000, matchReason: 'barcode', allTokensMatched: true };
     }
     if (normFoodBarcode.startsWith(compactDigits)) {
-      return { food, score: 94, matchReason: 'barcode' };
+      return { food, score: 94, rawScore: 940, matchReason: 'barcode', allTokensMatched: true };
     }
   }
 
@@ -234,6 +257,9 @@ export function scoreFoodMatch(query: string, food: FoodItem): RankedFoodResult 
 
   let score = 0;
   let reason: SearchMatchReason | undefined;
+  let exactOrPrefixHits = 0;
+  let fuzzyHits = 0;
+  let semanticHits = 0;
 
   if (normQuery && normName === normQuery) {
     score = 95;
@@ -248,9 +274,6 @@ export function scoreFoodMatch(query: string, food: FoodItem): RankedFoodResult 
 
   if (qTokens.length > 0 && hayTokens.length > 0) {
     let tokenScore = 0;
-    let exactOrPrefixHits = 0;
-    let fuzzyHits = 0;
-    let semanticHits = 0;
 
     const queryGroupIds = getSemanticGroupIds(rawQuery, qTokens);
     const hayGroupIds = getSemanticGroupIds(haystackRaw, hayTokens);
@@ -332,11 +355,26 @@ export function scoreFoodMatch(query: string, food: FoodItem): RankedFoodResult 
     return null;
   }
 
-  const finalScore = Math.min(100, Math.round(score + sourcePriorityBonus(food)));
+  const allTokensMatched =
+    qTokens.length > 0 && exactOrPrefixHits >= qTokens.length && !food.macroWarning;
+  const trustedExactBoost = allTokensMatched && isTrustedFoodSource(food) ? 18 : 0;
+  const rawScore = score + sourcePriorityBonus(food) + trustedExactBoost;
   return {
     food,
-    score: finalScore,
+    score: Math.min(100, Math.round(rawScore)),
+    rawScore,
     matchReason: reason,
+    allTokensMatched,
+  };
+}
+
+export function scoreFoodMatch(query: string, food: FoodItem): RankedFoodResult | null {
+  const internal = scoreFoodMatchInternal(query, food);
+  if (!internal) return null;
+  return {
+    food: internal.food,
+    score: internal.score,
+    matchReason: internal.matchReason,
   };
 }
 
@@ -392,16 +430,18 @@ export function dedupeAndRankFoods(
       .map((food) => ({ food, score: 50 + sourcePriorityBonus(food) }));
   }
 
-  const ranked: RankedFoodResult[] = [];
+  const ranked: InternalRankedResult[] = [];
   for (const food of merged) {
-    const hit = scoreFoodMatch(trimmed, food);
+    const hit = scoreFoodMatchInternal(trimmed, food);
     if (hit) ranked.push(hit);
   }
 
   ranked.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
+    if (b.rawScore !== a.rawScore) return b.rawScore - a.rawScore;
     return sourcePriorityBonus(b.food) - sourcePriorityBonus(a.food);
   });
 
-  return ranked.slice(0, limit);
+  return ranked
+    .slice(0, limit)
+    .map(({ food, score, matchReason }) => ({ food, score, matchReason }));
 }

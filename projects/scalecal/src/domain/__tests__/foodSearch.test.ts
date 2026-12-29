@@ -193,4 +193,73 @@ describe('foodSearch', () => {
     expect(ids).toContain('off-12345');
     expect(ids).not.toContain('fdc-999999');
   });
+
+  it('ranks verified USDA core chicken breast and rice ahead of unverified/raw/dry Open Food Facts exact-name entries', () => {
+    const localSeeds: FoodItem[] = [
+      {
+        id: 'usda-chicken-breast',
+        name: 'Chicken Breast, grilled/cooked',
+        category: 'Protein',
+        kcalPer100g: 165,
+        protein100g: 31,
+        carbs100g: 0,
+        fat100g: 3.6,
+        source: 'usda',
+      },
+      {
+        id: 'usda-white-rice',
+        name: 'White Jasmine Rice, cooked',
+        category: 'Grains',
+        kcalPer100g: 130,
+        protein100g: 2.7,
+        carbs100g: 28.2,
+        fat100g: 0.3,
+        source: 'usda',
+      },
+    ];
+    const noisyOff: FoodItem[] = [
+      {
+        id: 'off-rice-bogus',
+        name: 'Rice',
+        category: 'Open Food Facts',
+        kcalPer100g: 356,
+        protein100g: 13.3,
+        carbs100g: 77.8,
+        fat100g: 0,
+        source: 'openfoodfacts',
+      },
+      {
+        id: 'off-chicken-raw',
+        name: 'Chicken Breast',
+        brand: 'Kirkland',
+        category: 'Open Food Facts',
+        kcalPer100g: 98,
+        protein100g: 21.4,
+        carbs100g: 0,
+        fat100g: 0.9,
+        source: 'openfoodfacts',
+      },
+      {
+        id: 'off-kirkland-strips',
+        name: 'Kirkland — Grilled Chicken Strips',
+        brand: 'Kirkland',
+        category: 'Open Food Facts',
+        kcalPer100g: 130,
+        protein100g: 24,
+        carbs100g: 1,
+        fat100g: 3,
+        source: 'openfoodfacts',
+      },
+    ];
+
+    const riceResults = dedupeAndRankFoods('rice', [localSeeds, noisyOff]);
+    expect(riceResults[0]?.food.id).toBe('usda-white-rice');
+
+    const chickenResults = dedupeAndRankFoods('chicken breast', [localSeeds, noisyOff]);
+    expect(chickenResults[0]?.food.id).toBe('usda-chicken-breast');
+
+    // Specific branded multi-token query still prefers the exact branded OFF hit
+    const kirklandResults = dedupeAndRankFoods('kirkland strips', [localSeeds, noisyOff]);
+    expect(kirklandResults[0]?.food.id).toBe('off-kirkland-strips');
+  });
 });
