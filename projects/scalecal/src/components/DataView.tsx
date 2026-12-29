@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  AlertTriangle,
   Bookmark,
   Camera,
+  Check,
   ChevronLeft,
   ChevronRight,
   Loader2,
@@ -10,6 +12,7 @@ import {
   Plus,
   Scale,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -25,10 +28,13 @@ import {
   logMealEntry,
   markFoodItemUsed,
   mealEntryToSavedMeal,
+  previewFoodDatabaseHygiene,
+  runFoodDatabaseHygiene,
   safeRandomId,
   saveMealTemplate,
   updateMealEntry,
 } from '../data/db';
+import type { FoodDatabaseAuditReport } from '../domain/foodDbHygiene';
 import {
   type AnalyticsMetric,
   type AnalyticsPeriod,
@@ -114,6 +120,35 @@ export function DataView({
   const [splittingMeal, setSplittingMeal] = useState<SavedMeal | null>(null);
   const [creatingCustomMeal, setCreatingCustomMeal] = useState(false);
   const [editingFood, setEditingFood] = useState<FoodItem | null>(null);
+  const [auditReport, setAuditReport] = useState<FoodDatabaseAuditReport | null>(null);
+  const [auditBusy, setAuditBusy] = useState(false);
+
+  async function handleOpenFoodAudit() {
+    setAuditBusy(true);
+    try {
+      const report = await previewFoodDatabaseHygiene();
+      setAuditReport(report);
+    } finally {
+      setAuditBusy(false);
+    }
+  }
+
+  async function handleApplyFoodAudit() {
+    setAuditBusy(true);
+    try {
+      const report = await runFoodDatabaseHygiene();
+      const pruned = report.removedIds.length;
+      const repaired = report.repairedItems.length;
+      setAuditReport(await previewFoodDatabaseHygiene());
+      showToast(
+        pruned > 0 || repaired > 0
+          ? `Pruned ${pruned} duplicate(s) & repaired ${repaired} item(s).`
+          : 'Food database is already clean.',
+      );
+    } finally {
+      setAuditBusy(false);
+    }
+  }
 
   function showToast(msg: string) {
     if (onNotify) {
@@ -1102,6 +1137,16 @@ export function DataView({
               </div>
               <button
                 type="button"
+                title="Audit duplicates & accuracy"
+                onClick={() => void handleOpenFoodAudit()}
+                className="glass-btn flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-medium"
+                style={{ color: 'var(--ring-pro)' }}
+              >
+                <ShieldCheck className="h-4 w-4" />
+                <span>Audit</span>
+              </button>
+              <button
+                type="button"
                 title="Scan barcode"
                 onClick={() => setShowFoodScanner(true)}
                 className="glass-btn rounded-xl p-2.5"
@@ -1423,6 +1468,174 @@ export function DataView({
           onClose={() => setShowFoodScanner(false)}
         />
       )}
+
+      {auditReport && (() => {
+        const fixCount = auditReport.removedIds.length + auditReport.repairedItems.length;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-3 backdrop-blur-sm sm:items-center"
+            onClick={() => setAuditReport(null)}
+          >
+            <div
+              className="glass-pane flex max-h-[85dvh] w-full max-w-md flex-col gap-3 overflow-hidden rounded-[20px] p-4"
+              style={{ background: 'var(--glass-modal-bg)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold">Food Database Audit</h3>
+                  <p className="text-[11px]" style={{ color: 'var(--glass-muted)' }}>
+                    {auditReport.totalFoods} local items · {auditReport.removedIds.length} duplicate(s) ·{' '}
+                    {auditReport.repairedItems.length} auto-fix(es) · {auditReport.flaggedItems.length} flagged
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close audit"
+                  onClick={() => setAuditReport(null)}
+                  className="glass-btn rounded-xl p-2"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 space-y-2.5 overflow-y-auto pr-0.5 text-xs">
+                {fixCount === 0 && auditReport.flaggedItems.length === 0 && (
+                  <div
+                    className="flex items-center gap-2 rounded-xl p-3"
+                    style={{ background: 'var(--glass-pill-bg)', color: 'var(--ring-cal)' }}
+                  >
+                    <Check className="h-4 w-4 shrink-0" />
+                    <span>No duplicates, prefix issues, or macro mismatches found.</span>
+                  </div>
+                )}
+
+                {auditReport.duplicateGroups.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div
+                      className="text-[11px] font-semibold uppercase tracking-wider"
+                      style={{ color: 'var(--ring-pro)' }}
+                    >
+                      Duplicate Groups ({auditReport.duplicateGroups.length})
+                    </div>
+                    {auditReport.duplicateGroups.map((g, idx) => (
+                      <div
+                        key={`${g.winner.id}-${idx}`}
+                        className="space-y-1 rounded-xl p-2.5"
+                        style={{
+                          background: 'var(--glass-pill-bg)',
+                          border: '1px solid var(--glass-divider)',
+                        }}
+                      >
+                        <div className="font-medium">
+                          Keep: {g.winner.name}{' '}
+                          <span className="text-[10px] uppercase" style={{ color: 'var(--glass-muted)' }}>
+                            ({g.winner.source})
+                          </span>
+                        </div>
+                        <div className="text-[11px]" style={{ color: 'var(--glass-muted)' }}>
+                          Merge &amp; remove {g.removed.length}:{' '}
+                          {g.removed.map((r) => `${r.name} (${r.source})`).join(', ')}
+                        </div>
+                        <div className="text-[10px] font-mono" style={{ color: 'var(--ring-pro)' }}>
+                          Matched by {g.reason === 'barcode' ? `barcode #${g.key}` : 'name + macros'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {auditReport.repairedItems.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div
+                      className="text-[11px] font-semibold uppercase tracking-wider"
+                      style={{ color: 'var(--ring-cal)' }}
+                    >
+                      Auto-Repairs ({auditReport.repairedItems.length})
+                    </div>
+                    {auditReport.repairedItems.map((rep) => (
+                      <div
+                        key={rep.before.id}
+                        className="space-y-0.5 rounded-xl p-2.5"
+                        style={{
+                          background: 'var(--glass-pill-bg)',
+                          border: '1px solid var(--glass-divider)',
+                        }}
+                      >
+                        <div className="font-medium">{rep.after.name}</div>
+                        <div className="text-[11px]" style={{ color: 'var(--glass-muted)' }}>
+                          {rep.reasons.join(' · ')}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {auditReport.flaggedItems.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span>Review Flagged Macros ({auditReport.flaggedItems.length})</span>
+                    </div>
+                    {auditReport.flaggedItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-xl p-2.5"
+                        style={{
+                          background: 'var(--glass-pill-bg)',
+                          border: '1px solid var(--glass-divider)',
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{item.name}</div>
+                          <div className="text-[10px] text-amber-400">{item.macroWarning}</div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAuditReport(null);
+                              setEditingFood(item);
+                            }}
+                            className="glass-btn rounded-lg p-1.5"
+                            title="Edit food item"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteFoodItem(item.id);
+                              setAuditReport(await previewFoodDatabaseHygiene());
+                            }}
+                            className="glass-btn rounded-lg p-1.5 hover:text-rose-400"
+                            title="Delete food item"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {fixCount > 0 && (
+                <button
+                  type="button"
+                  disabled={auditBusy}
+                  onClick={() => void handleApplyFoodAudit()}
+                  className="glass-cta w-full rounded-xl py-2.5 text-sm font-semibold disabled:opacity-50"
+                >
+                  {auditBusy
+                    ? 'Cleaning…'
+                    : `Prune ${auditReport.removedIds.length} & Repair ${auditReport.repairedItems.length}`}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {showFoodGeminiModal && (
         <SwipeSheet

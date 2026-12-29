@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { getBarcodeVariants, normalizeBarcode } from '../domain/barcode';
+import { auditAndPlanFoodDbHygiene, type FoodDatabaseAuditReport } from '../domain/foodDbHygiene';
 import { checkMacroConsistency, repairPer100Macros } from '../domain/macroRepair';
 import { isVirtualSavedMealFoodId } from '../domain/savedMealPortion';
 import { getStoredMealTimeWindows, setStoredMealTimeWindows } from '../domain/mealTimeWindows';
@@ -29,6 +30,7 @@ const DB_SYNC_STORAGE_KEY = 'scalecal_db_sync_ts';
 const UNIT_MACRO_REPAIR_KEY = 'scalecal_unit_macro_repair_v1';
 const SEED_SERVING_BACKFILL_KEY = 'scalecal_seed_serving_backfill_v1';
 const SEED_ACCURACY_BACKFILL_KEY = 'scalecal_seed_accuracy_backfill_v2';
+const SEED_HYGIENE_BACKFILL_KEY = 'scalecal_seed_hygiene_backfill_v3';
 
 const dbChangeListeners = new Set<() => void>();
 let syncChannel: BroadcastChannel | null = null;
@@ -377,6 +379,50 @@ export async function ensureSeeded(timeoutMs = 8000, forceRetry = false): Promis
           localStorage.setItem(SEED_ACCURACY_BACKFILL_KEY, '1');
         }
       }
+
+      // One-time v3 USDA accuracy refresh + safe duplicate pruning / hygiene pass
+      const seedHygieneBackfilled =
+        typeof localStorage !== 'undefined' &&
+        localStorage.getItem(SEED_HYGIENE_BACKFILL_KEY) === '1';
+      if (!seedHygieneBackfilled) {
+        const allFoods = await db.foodItems.toArray();
+        const existingMap = new Map(allFoods.map((f) => [f.id, f]));
+        const toPut: FoodItem[] = [];
+        for (const seed of SEED_FOOD_ITEMS) {
+          const curr = existingMap.get(seed.id);
+          if (!curr) {
+            toPut.push(seed);
+            continue;
+          }
+          if (
+            seed.id === 'usda-chicken-thigh' &&
+            curr.kcalPer100g === 209 &&
+            curr.fat100g === 10.9
+          ) {
+            toPut.push({ ...seed, lastUsedAt: curr.lastUsedAt, lastUsedGrams: curr.lastUsedGrams, lastUsedUnit: curr.lastUsedUnit, lastUsedAmount: curr.lastUsedAmount });
+          } else if (
+            seed.id === 'usda-ground-beef-93' &&
+            curr.kcalPer100g === 214 &&
+            curr.fat100g === 11.7
+          ) {
+            toPut.push({ ...seed, lastUsedAt: curr.lastUsedAt, lastUsedGrams: curr.lastUsedGrams, lastUsedUnit: curr.lastUsedUnit, lastUsedAmount: curr.lastUsedAmount });
+          } else if (seed.id === 'usda-hummus' && curr.name === 'Hummus, classic') {
+            toPut.push({ ...curr, name: seed.name });
+          } else if (
+            seed.id === 'usda-mozzarella' &&
+            curr.name === 'Mozzarella Cheese, part-skim'
+          ) {
+            toPut.push({ ...curr, name: seed.name });
+          }
+        }
+        if (toPut.length > 0) {
+          await db.foodItems.bulkPut(toPut);
+        }
+        await runFoodDatabaseHygiene();
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(SEED_HYGIENE_BACKFILL_KEY, '1');
+        }
+      }
     })().catch((err) => {
       seedWorkPromise = null;
       throw err;
@@ -501,6 +547,85 @@ export async function deleteFoodItem(id: string): Promise<void> {
   await ensureDbOpen();
   await db.foodItems.delete(id);
   notifyDbMutated();
+}
+
+export async function previewFoodDatabaseHygiene(): Promise<FoodDatabaseAuditReport> {
+  await ensureDbOpen();
+  const foods = await db.foodItems.toArray();
+  return auditAndPlanFoodDbHygiene(foods);
+}
+
+/**
+ * Safely prunes duplicate FoodItems, repairs fixable metadata/macro scaling issues,
+ * and re-points any MealEntry or SavedMeal component references from pruned IDs
+ * to the merged winning item inside a single transaction.
+ */
+export async function runFoodDatabaseHygiene(): Promise<FoodDatabaseAuditReport> {
+  await ensureDbOpen();
+  let report: FoodDatabaseAuditReport | null = null;
+  let mutated = false;
+
+  await db.transaction('rw', [db.foodItems, db.mealEntries, db.savedMeals], async () => {
+    const foods = await db.foodItems.toArray();
+    report = auditAndPlanFoodDbHygiene(foods);
+
+    if (report.removedIds.length > 0) {
+      await db.foodItems.bulkDelete(report.removedIds);
+      mutated = true;
+    }
+
+    const touchedIds = new Set<string>([
+      ...report.repairedItems.map((r) => r.after.id),
+      ...report.duplicateGroups.map((g) => g.winner.id),
+    ]);
+    const winnersToPut = report.nextFoods.filter((f) => touchedIds.has(f.id));
+    if (winnersToPut.length > 0) {
+      await db.foodItems.bulkPut(winnersToPut);
+      mutated = true;
+    }
+
+    const remapKeys = Object.keys(report.idRemap);
+    if (remapKeys.length > 0) {
+      const entries = await db.mealEntries.toArray();
+      const updatedEntries: MealEntry[] = [];
+      for (const entry of entries) {
+        let changed = false;
+        const comps = entry.components.map((c) => {
+          if (c.foodItemId && report!.idRemap[c.foodItemId]) {
+            changed = true;
+            return { ...c, foodItemId: report!.idRemap[c.foodItemId] };
+          }
+          return c;
+        });
+        if (changed) updatedEntries.push({ ...entry, components: comps });
+      }
+      if (updatedEntries.length > 0) {
+        await db.mealEntries.bulkPut(updatedEntries);
+      }
+
+      const savedMeals = await db.savedMeals.toArray();
+      const updatedSaved: SavedMeal[] = [];
+      for (const meal of savedMeals) {
+        let changed = false;
+        const comps = meal.components.map((c) => {
+          if (c.foodItemId && report!.idRemap[c.foodItemId]) {
+            changed = true;
+            return { ...c, foodItemId: report!.idRemap[c.foodItemId] };
+          }
+          return c;
+        });
+        if (changed) updatedSaved.push({ ...meal, components: comps });
+      }
+      if (updatedSaved.length > 0) {
+        await db.savedMeals.bulkPut(updatedSaved);
+      }
+    }
+  });
+
+  if (mutated) {
+    notifyDbMutated();
+  }
+  return report!;
 }
 
 export async function saveMealTemplate(meal: SavedMeal): Promise<void> {
